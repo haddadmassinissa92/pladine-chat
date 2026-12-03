@@ -4,6 +4,25 @@
 import { useState, useRef } from "react";
 import Image from "next/image";
 import { useChatStore } from "@/store/useChatStore";
+import { useAuthStore } from "@/store/useAuthStore";
+import EmojiPicker from "./EmojiPicker";
+import Avatar from "./Avatar";
+import { SmilePlus, Plus, X, Check, CheckCheck, Forward } from "lucide-react";
+
+// Type volontairement souple : couvre à la fois la forme d'un contact
+// ({_id, username, avatar}) et celle d'un groupe ({_id, name}), pour la
+// modale de transfert de message qui affiche les deux dans une même liste
+type ForwardTarget = {
+  _id: string;
+  username?: string;
+  name?: string;
+  avatar?: string;
+};
+
+type Reaction = {
+  emoji: string;
+  user: string | { _id: string; username: string };
+};
 
 // TypeScript type definition for a message object
 type Message = {
@@ -14,29 +33,105 @@ type Message = {
   image: string;
   audio: string;
   status: string;
+  readAt?: string | null;
+  readBy?: string[];
   createdAt: string;
   edited?: boolean;
+  editHistory?: { text: string; editedAt: string }[];
+  reactions?: Reaction[];
+  linkPreview?: {
+    url: string;
+    title: string;
+    description: string;
+    image: string;
+  } | null;
+  pendingApproval?: boolean;
   replyTo?: {
     _id: string;
     text: string;
   } | null;
 };
 
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+function formatReadTime(dateString: string): string {
+  return new Date(dateString).toLocaleTimeString("fr-FR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function formatEditDateTime(dateString: string): string {
+  return new Date(dateString).toLocaleString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function getReactionUserId(user: Reaction["user"]): string {
+  return typeof user === "object" ? user._id : user;
+}
+
 export default function MessageBubble({
   msg,
   isMine,
   senderName,
+  isLast = false,
+  groupMembers,
 }: {
   msg: Message;
   isMine: boolean;
   senderName?: string;
+  isLast?: boolean;
+  groupMembers?: { _id: string; username: string }[];
 }) {
   const [showMenu, setShowMenu] = useState(false);
+  const [showSeenBy, setShowSeenBy] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editText, setEditText] = useState(msg.text);
+  const [showImagePreview, setShowImagePreview] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [showFullEmojiPicker, setShowFullEmojiPicker] = useState(false);
+  const [isTextExpanded, setIsTextExpanded] = useState(false);
+  const [showForwardModal, setShowForwardModal] = useState(false);
+  const [showEditHistory, setShowEditHistory] = useState(false);
+  const [forwardSearch, setForwardSearch] = useState("");
+  const [forwardedToId, setForwardedToId] = useState<string | null>(null);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const { deleteMessage, editMessage, setReplyingTo } = useChatStore();
+  // Vitesse de lecture du message vocal : cycle 1x → 1.5x → 2x → 1x,
+  // comme sur WhatsApp
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const cyclePlaybackRate = () => {
+    const next = playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
+    setPlaybackRate(next);
+    if (audioRef.current) audioRef.current.playbackRate = next;
+  };
+
+  // Longueur au-delà de laquelle un message texte est raccourci avec
+  // un bouton "Lire la suite" (comme sur WhatsApp/Messenger)
+  const TEXT_TRUNCATE_LENGTH = 300;
+  const isLongText = msg.text && msg.text.length > TEXT_TRUNCATE_LENGTH;
+  const displayedText =
+    isLongText && !isTextExpanded
+      ? `${msg.text.slice(0, TEXT_TRUNCATE_LENGTH)}...`
+      : msg.text;
+
+  const {
+    deleteMessage,
+    editMessage,
+    setReplyingTo,
+    reactToMessage,
+    forwardMessage,
+    users,
+    groups,
+  } = useChatStore();
+  const { authUser } = useAuthStore();
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -56,9 +151,14 @@ export default function MessageBubble({
     setShowMenu(false);
   };
 
-  const handleDelete = () => {
-    deleteMessage(msg._id);
+  const handleDeleteClick = () => {
     setShowMenu(false);
+    setShowDeleteConfirm(true);
+  };
+
+  const handleConfirmDelete = () => {
+    deleteMessage(msg._id);
+    setShowDeleteConfirm(false);
   };
 
   const handleReply = () => {
@@ -71,70 +171,318 @@ export default function MessageBubble({
     setIsEditing(false);
   };
 
+  const handleImageClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setShowImagePreview(true);
+  };
+
+  const handleReact = (emoji: string) => {
+    reactToMessage(msg._id, emoji);
+    setShowReactionPicker(false);
+    setShowMenu(false);
+  };
+
+  // Regroupe les réactions par emoji avec leur nombre
+  const groupedReactions = (msg.reactions || []).reduce(
+    (acc: { emoji: string; count: number; mine: boolean }[], r) => {
+      const existing = acc.find((g) => g.emoji === r.emoji);
+      const isMine = getReactionUserId(r.user) === authUser?._id;
+      if (existing) {
+        existing.count += 1;
+        if (isMine) existing.mine = true;
+      } else {
+        acc.push({ emoji: r.emoji, count: 1, mine: isMine });
+      }
+      return acc;
+    },
+    [],
+  );
+
   return (
-    <div className={`relative flex ${isMine ? "self-end" : "self-start"}`}>
-      {isEditing ? (
-        <div className="flex gap-2 items-center">
-          <input
-            type="text"
-            value={editText}
-            onChange={(e) => setEditText(e.target.value)}
-            className="border border-zinc-300 dark:border-zinc-700 rounded-lg px-2 py-1 text-sm bg-transparent"
-            autoFocus
-          />
-          <button
-            onClick={handleEditSave}
-            className="text-indigo-600 text-sm font-medium"
-          >
-            OK
-          </button>
-        </div>
-      ) : (
-        <div
-          onContextMenu={handleContextMenu}
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-          className={`max-w-xs px-4 py-2 rounded-2xl cursor-pointer ${
-            isMine
-              ? "bg-indigo-600 text-white self-end"
-              : "bg-zinc-100 dark:bg-zinc-800 self-start"
-          }`}
-        >
-          {!isMine && senderName && (
-            <div className="text-xs font-semibold text-indigo-600 mb-1">
-              {senderName}
-            </div>
-          )}
-          
-          {msg.replyTo && (
-            <div className="text-xs opacity-70 border-l-2 pl-2 mb-1 italic truncate">
-              {msg.replyTo.text}
-            </div>
-          )}
-          {msg.image && (
-            <Image
-              src={msg.image}
-              alt="Image envoyée"
-              width={220}
-              height={220}
-              className="rounded-lg mb-1 max-w-full h-auto"
+    <div className={`relative flex flex-col ${isMine ? "items-end" : "items-start"}`}>
+      <div className="relative flex group">
+        {isEditing ? (
+          <div className="flex gap-2 items-center">
+            <input
+              type="text"
+              value={editText}
+              onChange={(e) => setEditText(e.target.value)}
+              className="border border-zinc-300 dark:border-zinc-700 rounded-lg px-2 py-1 text-sm bg-transparent"
+              autoFocus
             />
-          )}
+            <button
+              onClick={handleEditSave}
+              className="text-accent-600 text-sm font-medium"
+            >
+              OK
+            </button>
+          </div>
+        ) : (
+          <div
+            onContextMenu={handleContextMenu}
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+            onDoubleClick={() => handleReact("❤️")}
+            className={`max-w-xs px-4 py-2 rounded-2xl cursor-pointer ${
+              msg.pendingApproval
+                ? "opacity-50 bg-zinc-200 dark:bg-zinc-700 self-end"
+                : isMine
+                  ? "bg-accent-600 text-white self-end"
+                  : "bg-zinc-100 dark:bg-zinc-800 self-start"
+            }`}
+          >
+            {!isMine && senderName && (
+              <div className="text-xs font-semibold text-accent-600 mb-1">
+                {senderName}
+              </div>
+            )}
 
-          {msg.audio && (
-            <audio controls src={msg.audio} className="max-w-full mb-1" />
-          )}
+            {msg.replyTo && (
+              <div className="text-xs opacity-70 border-l-2 pl-2 mb-1 italic truncate">
+                {msg.replyTo.text}
+              </div>
+            )}
+            {msg.image && (
+              <Image
+                src={msg.image}
+                alt="Image envoyée"
+                width={220}
+                height={220}
+                onClick={handleImageClick}
+                className="rounded-lg mb-1 max-w-full h-auto cursor-zoom-in"
+              />
+            )}
 
-          {msg.text}
+            {msg.audio && (
+              <div className="flex items-center gap-1.5 mb-1">
+                <audio
+                  ref={audioRef}
+                  controls
+                  src={msg.audio}
+                  className="max-w-full"
+                  onLoadedMetadata={() => {
+                    if (audioRef.current) audioRef.current.playbackRate = playbackRate;
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={cyclePlaybackRate}
+                  className="shrink-0 text-xs font-semibold px-1.5 py-1 rounded-md border border-zinc-300 dark:border-zinc-600 text-zinc-500 hover:text-accent-600 hover:border-accent-600 transition"
+                  aria-label="Changer la vitesse de lecture"
+                >
+                  {playbackRate}x
+                </button>
+              </div>
+            )}
 
-          {msg.edited && (
-            <span className="text-xs opacity-60 ml-1">(modifié)</span>
+            {msg.text && (
+              <span className="whitespace-pre-wrap break-words">
+                {displayedText}
+                {isLongText && (
+                  <>
+                    {" "}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsTextExpanded(!isTextExpanded);
+                      }}
+                      className={`font-semibold underline underline-offset-2 ${
+                        isMine
+                          ? "text-accent-100 hover:text-white"
+                          : "text-accent-600 dark:text-accent-400 hover:text-accent-700 dark:hover:text-accent-300"
+                      }`}
+                    >
+                      {isTextExpanded ? "Réduire" : "Lire la suite"}
+                    </button>
+                  </>
+                )}
+              </span>
+            )}
+
+            {/* Carte d'aperçu du lien, affichée si le message contient une URL
+                dont on a pu récupérer les métadonnées (titre, description, image) */}
+            {msg.linkPreview && (
+              <a
+                href={msg.linkPreview.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className={`block mt-2 rounded-lg overflow-hidden border ${
+                  isMine
+                    ? "border-accent-400 bg-accent-700"
+                    : "border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                }`}
+              >
+                {msg.linkPreview.image && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={msg.linkPreview.image}
+                    alt=""
+                    className="w-full max-h-40 object-cover"
+                  />
+                )}
+                <div className="p-2">
+                  {msg.linkPreview.title && (
+                    <p className="text-xs font-semibold line-clamp-1">
+                      {msg.linkPreview.title}
+                    </p>
+                  )}
+                  {msg.linkPreview.description && (
+                    <p className="text-xs opacity-70 line-clamp-2">
+                      {msg.linkPreview.description}
+                    </p>
+                  )}
+                  <p className="text-xs opacity-50 mt-1 truncate">
+                    {msg.linkPreview.url}
+                  </p>
+                </div>
+              </a>
+            )}
+
+            {msg.edited && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowEditHistory(true);
+                }}
+                className="text-xs opacity-60 hover:opacity-100 ml-1 underline underline-offset-2"
+              >
+                (modifié)
+              </button>
+            )}
+            {isMine && (
+              <span className="inline-flex ml-2 opacity-70 align-middle">
+                {msg.status === "read" ? (
+                  <CheckCheck size={14} strokeWidth={2} />
+                ) : (
+                  <Check size={14} strokeWidth={2} />
+                )}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Bouton discret pour réagir, visible au survol (desktop) */}
+        {!isEditing && (
+          <div className="relative">
+            <button
+              onClick={() => setShowReactionPicker(!showReactionPicker)}
+              className="opacity-0 group-hover:opacity-100 transition px-1 self-center text-zinc-500 hover:text-accent-600"
+              aria-label="Réagir"
+            >
+              <SmilePlus size={16} strokeWidth={2} />
+            </button>
+
+            {showReactionPicker && (
+              <>
+                <div
+                  className="fixed inset-0 z-10"
+                  onClick={() => setShowReactionPicker(false)}
+                />
+                <div
+                  className={`absolute z-20 bottom-full mb-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-full shadow-lg px-2 py-1 flex gap-1 items-center ${
+                    isMine ? "right-0" : "left-0"
+                  }`}
+                >
+                  {QUICK_REACTIONS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      onClick={() => handleReact(emoji)}
+                      className="text-lg hover:scale-125 transition"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => {
+                      setShowReactionPicker(false);
+                      setShowFullEmojiPicker(true);
+                    }}
+                    className="text-zinc-400 hover:text-zinc-600 px-1"
+                    aria-label="Plus d'emojis"
+                  >
+                    <Plus size={16} strokeWidth={2} />
+                  </button>
+                </div>
+              </>
+            )}
+
+            {showFullEmojiPicker && (
+              <>
+                <div
+                  className="fixed inset-0 z-10"
+                  onClick={() => setShowFullEmojiPicker(false)}
+                />
+                <div
+                  className={`absolute z-20 bottom-full mb-1 ${
+                    isMine ? "right-0" : "left-0"
+                  }`}
+                >
+                  <EmojiPicker onSelect={handleReact} />
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Affichage des réactions déjà posées sous la bulle */}
+      {groupedReactions.length > 0 && (
+        <div className="flex gap-1 mt-1 flex-wrap">
+          {groupedReactions.map((g) => (
+            <button
+              key={g.emoji}
+              onClick={() => handleReact(g.emoji)}
+              className={`text-xs rounded-full px-2 py-0.5 border ${
+                g.mine
+                  ? "bg-accent-100 dark:bg-accent-900 border-accent-400"
+                  : "bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700"
+              }`}
+            >
+              {g.emoji} {g.count > 1 && g.count}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {isMine && !groupMembers && isLast && msg.status === "read" && msg.readAt && (
+        <div className="text-xs text-zinc-400 mt-1 text-right w-full">
+          Vu à {formatReadTime(msg.readAt)}
+        </div>
+      )}
+
+      {isMine && groupMembers && (msg.readBy?.length || 0) > 0 && (
+        <div className="relative text-right w-full">
+          <button
+            onClick={() => setShowSeenBy(!showSeenBy)}
+            className="text-xs text-zinc-400 hover:text-accent-600 mt-1 transition"
+          >
+            Vu par {msg.readBy!.length}
+          </button>
+          {showSeenBy && (
+            <>
+              <div
+                className="fixed inset-0 z-10"
+                onClick={() => setShowSeenBy(false)}
+              />
+              <div className="absolute z-20 right-0 bottom-full mb-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 text-sm w-44 text-left">
+                {msg.readBy!.map((userId) => {
+                  const member = groupMembers.find((m) => m._id === userId);
+                  return (
+                    <p key={userId} className="px-3 py-1 truncate">
+                      {member?.username || "Utilisateur"}
+                    </p>
+                  );
+                })}
+              </div>
+            </>
           )}
-          {isMine && (
-            <span className="text-xs ml-2 opacity-70">
-              {msg.status === "read" ? "✓✓" : "✓"}
-            </span>
-          )}
+        </div>
+      )}
+
+      {msg.pendingApproval && (
+        <div className="text-xs text-amber-600 mt-1 text-right w-full">
+          En attente d&apos;approbation par le créateur du groupe
         </div>
       )}
 
@@ -149,6 +497,27 @@ export default function MessageBubble({
               isMine ? "right-0" : "left-0"
             }`}
           >
+            <div className="flex gap-1 px-3 py-2 border-b border-zinc-200 dark:border-zinc-700 items-center">
+              {QUICK_REACTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  onClick={() => handleReact(emoji)}
+                  className="text-lg hover:scale-125 transition"
+                >
+                  {emoji}
+                </button>
+              ))}
+              <button
+                onClick={() => {
+                  setShowMenu(false);
+                  setShowFullEmojiPicker(true);
+                }}
+                className="text-zinc-400 hover:text-zinc-600 px-1"
+                aria-label="Plus d'emojis"
+              >
+                <Plus size={16} strokeWidth={2} />
+              </button>
+            </div>
             <button
               onClick={handleCopy}
               className="block w-full text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -160,6 +529,17 @@ export default function MessageBubble({
               className="block w-full text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
               Répondre
+            </button>
+            <button
+              onClick={() => {
+                setShowMenu(false);
+                setShowForwardModal(true);
+                setForwardedToId(null);
+              }}
+              className="w-full flex items-center gap-2 text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            >
+              <Forward size={15} strokeWidth={2} />
+              Transférer
             </button>
             {isMine && (
               <>
@@ -173,7 +553,7 @@ export default function MessageBubble({
                   Modifier
                 </button>
                 <button
-                  onClick={handleDelete}
+                  onClick={handleDeleteClick}
                   className="block w-full text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-red-600"
                 >
                   Supprimer
@@ -182,6 +562,180 @@ export default function MessageBubble({
             )}
           </div>
         </>
+      )}
+
+      {/* Modale : historique des versions précédentes d'un message modifié */}
+      {showEditHistory && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setShowEditHistory(false)}
+        >
+          <div
+            className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-bold mb-3">Historique des modifications</h3>
+            <div className="custom-scrollbar max-h-72 overflow-y-auto flex flex-col gap-3">
+              <div>
+                <p className="text-xs text-zinc-400 mb-0.5">Version actuelle</p>
+                <p className="text-sm bg-accent-50 dark:bg-accent-950 rounded-lg px-3 py-2">
+                  {msg.text}
+                </p>
+              </div>
+              {(msg.editHistory || [])
+                .slice()
+                .reverse()
+                .map((version, index) => (
+                  <div key={index}>
+                    <p className="text-xs text-zinc-400 mb-0.5">
+                      Avant le {formatEditDateTime(version.editedAt)}
+                    </p>
+                    <p className="text-sm bg-zinc-100 dark:bg-zinc-800 rounded-lg px-3 py-2 text-zinc-500 dark:text-zinc-400">
+                      {version.text}
+                    </p>
+                  </div>
+                ))}
+            </div>
+            <button
+              onClick={() => setShowEditHistory(false)}
+              className="w-full border border-zinc-300 dark:border-zinc-700 rounded-lg py-2 text-sm mt-3"
+            >
+              Fermer
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation avant suppression d'un message */}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm">
+            <h3 className="font-bold mb-2">Supprimer ce message ?</h3>
+            <p className="text-sm text-zinc-500 mb-4">
+              Cette action est irréversible.
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setShowDeleteConfirm(false)}
+                className="flex-1 border border-zinc-300 dark:border-zinc-700 rounded-lg py-2 text-sm"
+              >
+                Annuler
+              </button>
+              <button
+                onClick={handleConfirmDelete}
+                className="flex-1 bg-red-600 text-white rounded-lg py-2 text-sm font-medium"
+              >
+                Supprimer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modale : choisir vers quelle conversation transférer ce message */}
+      {showForwardModal && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setShowForwardModal(false)}
+        >
+          <div
+            className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-bold mb-3">Transférer vers...</h3>
+            <input
+              type="text"
+              autoFocus
+              placeholder="Rechercher..."
+              value={forwardSearch}
+              onChange={(e) => setForwardSearch(e.target.value)}
+              className="w-full border border-zinc-300 dark:border-zinc-700 rounded-full px-4 py-2 bg-transparent text-sm mb-3"
+            />
+            <div className="custom-scrollbar max-h-72 overflow-y-auto flex flex-col gap-1">
+              {(groups as ForwardTarget[])
+                .filter((g) => (g.name ?? "").toLowerCase().includes(forwardSearch.toLowerCase()))
+                .map((g) => {
+                  const groupName = g.name ?? "Groupe";
+
+                  return (
+                    <button
+                      key={g._id}
+                      onClick={async () => {
+                        const result = await forwardMessage(msg, { groupId: g._id });
+                        if (result.success) setForwardedToId(g._id);
+                      }}
+                      disabled={forwardedToId === g._id}
+                      className="w-full flex items-center gap-2 text-left px-2 py-2 rounded-lg text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 transition disabled:opacity-50"
+                    >
+                      <Avatar
+                        fallback={groupName[0]?.toUpperCase() ?? "G"}
+                        colorClass="bg-emerald-600"
+                        size="w-9 h-9 text-sm"
+                      />
+                      <span className="truncate flex-1">{groupName}</span>
+                      {forwardedToId === g._id && (
+                        <Check size={16} strokeWidth={2} className="text-emerald-600 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })}
+              {(users as ForwardTarget[])
+                .filter((u) => u.username?.toLowerCase().includes(forwardSearch.toLowerCase()))
+                .map((u) => (
+                  <button
+                    key={u._id}
+                    onClick={async () => {
+                      const result = await forwardMessage(msg, { userId: u._id });
+                      if (result.success) setForwardedToId(u._id);
+                    }}
+                    disabled={forwardedToId === u._id}
+                    className="w-full flex items-center gap-2 text-left px-2 py-2 rounded-lg text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 transition disabled:opacity-50"
+                  >
+                    <Avatar
+                      src={u.avatar}
+                      fallback={u.username?.[0]?.toUpperCase() ?? "U"}
+                      colorClass="bg-accent-600"
+                      size="w-9 h-9 text-sm"
+                    />
+                    <span className="truncate flex-1">{u.username}</span>
+                    {forwardedToId === u._id && (
+                      <Check size={16} strokeWidth={2} className="text-emerald-600 shrink-0" />
+                    )}
+                  </button>
+                ))}
+            </div>
+            <button
+              onClick={() => setShowForwardModal(false)}
+              className="w-full border border-zinc-300 dark:border-zinc-700 rounded-lg py-2 text-sm mt-3"
+            >
+              {forwardedToId ? "Terminé" : "Annuler"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Aperçu de l'image en plein écran */}
+      {showImagePreview && msg.image && (
+        <div
+          className="fixed inset-0 bg-black/90 flex items-center justify-center z-50 p-4"
+          onClick={() => setShowImagePreview(false)}
+        >
+          <button
+            onClick={() => setShowImagePreview(false)}
+            className="absolute top-4 right-4 text-white"
+            aria-label="Fermer l'aperçu"
+          >
+            <X size={32} strokeWidth={2} />
+          </button>
+          <Image
+            src={msg.image}
+            alt="Image en plein écran"
+            width={1200}
+            height={1200}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-full object-contain rounded-lg"
+          />
+        </div>
       )}
     </div>
   );

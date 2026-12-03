@@ -25,7 +25,19 @@ const generateTokenAndSetCookie = (userId, tokenVersion, res) => {
     sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
     maxAge: 7 * 24 * 60 * 60 * 1000, // 7 jours
   });
+
+  return token;
 };
+
+const authResponse = (req, user, token) => ({
+  _id: user._id,
+  username: user.username,
+  email: user.email,
+  avatar: user.avatar,
+  mutedConversations: user.mutedConversations,
+  createdAt: user.createdAt,
+  ...(req.get("x-client-platform") === "mobile" ? { accessToken: token } : {}),
+});
 
 // Fonction d'inscription : réceptionne les identifiants, vérifie les doublons en base de données,
 // hache le mot de passe pour la sécurité, enregistre le nouveau profil et connecte directement.
@@ -63,17 +75,10 @@ exports.signup = async (req, res) => {
     });
 
     // Génération instantanée de la session active du nouvel inscrit
-    generateTokenAndSetCookie(newUser._id, newUser.tokenVersion, res);
+    const token = generateTokenAndSetCookie(newUser._id, newUser.tokenVersion, res);
 
     // Renvoi des informations publiques du compte créé sans le mot de passe
-    res.status(201).json({
-      _id: newUser._id,
-      username: newUser.username,
-      email: newUser.email,
-      avatar: newUser.avatar,
-      mutedConversations: newUser.mutedConversations,
-      createdAt: newUser.createdAt,
-    });
+    res.status(201).json(authResponse(req, newUser, token));
   } catch (error) {
     logger.error({ err: error }, "Erreur lors de l'inscription");
     res.status(500).json({ message: "Erreur serveur lors de l'inscription." });
@@ -103,16 +108,9 @@ exports.verifyEmail = async (req, res) => {
     user.verificationTokenExpires = null;
     await user.save();
 
-    generateTokenAndSetCookie(user._id, user.tokenVersion, res);
+    const accessToken = generateTokenAndSetCookie(user._id, user.tokenVersion, res);
 
-    res.status(200).json({
-      _id: user._id,
-      username: user.username,
-      email: user.email,
-      avatar: user.avatar,
-      mutedConversations: user.mutedConversations,
-      createdAt: user.createdAt,
-    });
+    res.status(200).json(authResponse(req, user, accessToken));
   } catch (error) {
     logger.error({ err: error }, "Erreur lors de la vérification de l'email");
     res.status(500).json({ message: "Erreur serveur." });
@@ -179,17 +177,10 @@ exports.login = async (req, res) => {
     // }
 
     // Renouvellement et attribution du cookie de session d'authentification
-    generateTokenAndSetCookie(user._id, user.tokenVersion, res);
+    const token = generateTokenAndSetCookie(user._id, user.tokenVersion, res);
 
     // Renvoi les données de l'utilisateur confirmant la réussite de l'authentification
-    res.status(200).json({
-      _id: user._id,
-      username: user.username,
-      email: user.email,
-      avatar: user.avatar,
-      mutedConversations: user.mutedConversations,
-      createdAt: user.createdAt,
-    });
+    res.status(200).json(authResponse(req, user, token));
   } catch (error) {
     logger.error({ err: error }, "Erreur lors de la connexion");
     res.status(500).json({ message: "Erreur serveur lors de la connexion." });

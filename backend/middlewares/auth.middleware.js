@@ -7,8 +7,9 @@ const User = require('../models/user.model');
 // Middleware de protection des routes exigeant une authentification préalable
 exports.protect = async (req, res, next) => {
   try {
-    // Extraction du jeton de sécurité stocké dans les cookies de la requête HTTP
-    const token = req.cookies.token;
+    const authorization = req.get('authorization');
+    const bearerToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    const token = bearerToken || req.cookies?.token;
 
     // Bloc de sécurité : interruption si aucun jeton d'accès n'est présent
     if (!token) {

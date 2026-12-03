@@ -71,6 +71,19 @@ describe('POST /api/groups', () => {
     expect(res.body.members.length).toBe(2);
   });
 
+  it('crée un groupe sans membres à inviter', async () => {
+    const { ownerCookie } = await createOwnerAndMember();
+
+    const res = await request(app)
+      .post('/api/groups')
+      .set('Cookie', ownerCookie)
+      .send({ name: 'Groupe privé' });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.members).toHaveLength(1);
+    expect(res.body.pendingInvites).toHaveLength(0);
+  });
+
   it('refuse un nom de groupe vide', async () => {
     const { ownerCookie, memberId } = await createOwnerAndMember();
 

@@ -1,20 +1,28 @@
 "use client";
 
 import { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import Sidebar from "@/components/Sidebar";
 import ChatContainer from "@/components/ChatContainer";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useChatStore } from "@/store/useChatStore";
 
 export default function Home() {
-  const { checkAuth, isCheckingAuth } = useAuthStore();
+  const router = useRouter();
+  const { checkAuth, isCheckingAuth, authUser } = useAuthStore();
   const { selectedUser, selectedGroup } = useChatStore();
 
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
 
-  if (isCheckingAuth) {
+  useEffect(() => {
+    if (!isCheckingAuth && !authUser) {
+      router.replace("/login");
+    }
+  }, [isCheckingAuth, authUser, router]);
+
+  if (isCheckingAuth || !authUser) {
     return (
       <div className="flex h-screen items-center justify-center">
         Chargement...
@@ -25,7 +33,7 @@ export default function Home() {
   const hasSelection = selectedUser || selectedGroup;
 
   return (
-    <div className="relative h-screen overflow-hidden sm:flex">
+    <div className="relative h-screen h-dvh overflow-hidden sm:flex">
       <div
         className={`absolute inset-0 sm:relative sm:w-72 transition-transform duration-300 ease-in-out ${
           hasSelection ? "-translate-x-full sm:translate-x-0" : "translate-x-0"

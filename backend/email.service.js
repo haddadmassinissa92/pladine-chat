@@ -8,7 +8,16 @@
 const { Resend } = require("resend");
 const logger = require("./logger");
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+const resend = process.env.RESEND_API_KEY
+  ? new Resend(process.env.RESEND_API_KEY)
+  : null;
+
+const getResendClient = () => {
+  if (!resend) {
+    throw new Error("RESEND_API_KEY n'est pas configurée.");
+  }
+  return resend;
+};
 
 // Adresse d'expédition : tant qu'aucun domaine personnalisé n'est vérifié
 // sur Resend, "onboarding@resend.dev" est l'adresse de test fournie par
@@ -26,7 +35,7 @@ async function sendVerificationEmail(user, token) {
   const verifyUrl = `${CLIENT_URL}/verify-email/${token}`;
 
   try {
-    await resend.emails.send({
+    await getResendClient().emails.send({
       from: FROM_ADDRESS,
       to: user.email,
       subject: "Confirme ton adresse email sur PladiChat",
@@ -55,7 +64,7 @@ async function sendPasswordResetEmail(user, token) {
   const resetUrl = `${CLIENT_URL}/reset-password/${token}`;
 
   try {
-    await resend.emails.send({
+    await getResendClient().emails.send({
       from: FROM_ADDRESS,
       to: user.email,
       subject: "Réinitialisation de ton mot de passe PladiChat",

@@ -115,6 +115,27 @@ describe('POST /api/auth/login', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.username).toBe('loginuser');
     expect(res.headers['set-cookie']).toBeDefined();
+    expect(res.body.accessToken).toBeUndefined();
+  });
+
+  it('renvoie un jeton natif uniquement au client mobile et accepte ce jeton', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .set('X-Client-Platform', 'mobile')
+      .send({
+        email: 'login@example.com',
+        password: 'password123',
+      });
+
+    expect(login.statusCode).toBe(200);
+    expect(login.body.accessToken).toEqual(expect.any(String));
+
+    const profile = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${login.body.accessToken}`);
+
+    expect(profile.statusCode).toBe(200);
+    expect(profile.body.email).toBe('login@example.com');
   });
 
   it('refuse un mot de passe incorrect', async () => {

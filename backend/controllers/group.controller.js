@@ -6,7 +6,7 @@ const { getReceiverSocketId, io } = require("../socket");
 // rejoignent le groupe qu'après l'avoir acceptée)
 exports.createGroup = async (req, res) => {
   try {
-    const { name, members } = req.body;
+    const { name, members = [] } = req.body;
     const createdBy = req.user._id;
 
     const invitedMembers = [...new Set(members)].filter(

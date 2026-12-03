@@ -1,6 +1,7 @@
 const { Server } = require("socket.io");
 const http = require("http");
 const express = require("express");
+const jwt = require("jsonwebtoken");
 const logger = require("./logger");
 const User = require("./models/user.model");
 
@@ -26,6 +27,30 @@ const groupCallRooms = {};
 function getReceiverSocketId(userId) {
   return userSocketMap[userId];
 }
+
+io.use(async (socket, next) => {
+  const token = socket.handshake.auth?.token;
+  if (!token) return next();
+
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(decoded.userId).select("tokenVersion");
+    const requestedUserId = socket.handshake.query.userId?.toString();
+
+    if (
+      !user ||
+      decoded.tokenVersion !== user.tokenVersion ||
+      (requestedUserId && requestedUserId !== user._id.toString())
+    ) {
+      return next(new Error("Unauthorized"));
+    }
+
+    socket.data.authenticatedUserId = user._id.toString();
+    next();
+  } catch {
+    next(new Error("Unauthorized"));
+  }
+});
 
 // Diffuse la liste des utilisateurs en ligne, mais de façon personnalisée
 // pour chaque destinataire : quelqu'un qui a caché son statut à telle
@@ -57,7 +82,8 @@ async function broadcastOnlineUsers() {
 io.on("connection", (socket) => {
   logger.info({ socketId: socket.id }, "Connexion socket établie");
 
-  const userId = socket.handshake.query.userId;
+  const userId =
+    socket.data.authenticatedUserId || socket.handshake.query.userId?.toString();
   if (userId) {
     userSocketMap[userId] = socket.id;
   }

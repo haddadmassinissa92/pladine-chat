@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "PladiChat",
+    "slug": "pladichat-mobile",
+    "version": "1.0.0",
+    "scheme": "pladichat",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.pladichat.mobile",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "PladiChat accède à la photothèque pour envoyer des images."
+      }
+    },
+    "android": {
+      "package": "com.pladichat.mobile"
+    },
+    "updates": {
+      "enabled": false,
+      "checkAutomatically": "NEVER"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "PladiChat accède à tes photos pour les envoyer dans une conversation."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#5146E5"
+        }
+      ]
+    ]
+  }
+}

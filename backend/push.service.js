@@ -4,17 +4,26 @@ const webpush = require('web-push');
 const PushSubscription = require('./models/pushSubscription.model');
 const logger = require('./logger');
 
-webpush.setVapidDetails(
-  process.env.VAPID_SUBJECT || 'mailto:contact@example.com',
-  process.env.VAPID_PUBLIC_KEY,
-  process.env.VAPID_PRIVATE_KEY,
-);
+const hasVapidKeys =
+  Boolean(process.env.VAPID_PUBLIC_KEY) && Boolean(process.env.VAPID_PRIVATE_KEY);
+
+if (hasVapidKeys) {
+  webpush.setVapidDetails(
+    process.env.VAPID_SUBJECT || 'mailto:contact@example.com',
+    process.env.VAPID_PUBLIC_KEY,
+    process.env.VAPID_PRIVATE_KEY,
+  );
+} else {
+  logger.warn('Notifications push Web désactivées : clés VAPID manquantes.');
+}
 
 // Envoie une notification push à tous les appareils enregistrés d'un
 // utilisateur. Si un appareil a désinstallé l'app ou révoqué la permission,
 // le service worker renvoie une erreur 404/410 : on supprime alors
 // automatiquement cette souscription devenue inutile.
 async function sendPushToUser(userId, payload) {
+  if (!hasVapidKeys) return;
+
   try {
     const subscriptions = await PushSubscription.find({ user: userId });
 

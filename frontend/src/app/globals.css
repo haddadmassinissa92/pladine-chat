@@ -1,26 +1,130 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --background: #ffffff;
   --foreground: #171717;
+
+  /* Couleur d'accent de l'application : valeurs par défaut (= indigo actuel).
+     Changées dynamiquement en JS (voir lib/accentColor.js) quand l'utilisateur
+     choisit une autre couleur — grâce au "@theme inline" ci-dessous, toutes
+     les classes bg-accent-*, text-accent-* et border-accent-* utilisées dans
+     l'app se mettent à jour instantanément, sans recharger la page. */
+  --accent-50: #eef2ff;
+  --accent-100: #e0e7ff;
+  --accent-300: #a5b4fc;
+  --accent-400: #818cf8;
+  --accent-600: #4f46e5;
+  --accent-700: #4338ca;
+  --accent-900: #312e81;
+  --accent-950: #1e1b4b;
+}
+
+.dark {
+  --background: #0a0a0a;
+  --foreground: #ededed;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: Arial, Helvetica, sans-serif;
+  --font-mono: "Courier New", monospace;
+
+  --color-accent-50: var(--accent-50);
+  --color-accent-100: var(--accent-100);
+  --color-accent-300: var(--accent-300);
+  --color-accent-400: var(--accent-400);
+  --color-accent-600: var(--accent-600);
+  --color-accent-700: var(--accent-700);
+  --color-accent-900: var(--accent-900);
+  --color-accent-950: var(--accent-950);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html,
+body {
+  height: 100%;
+  /* Empêche la page elle-même de scroller : seules les zones internes
+     prévues pour ça (liste de messages, sidebar...) doivent scroller.
+     C'est ce qui garantit que l'en-tête et le champ de saisie restent
+     fixes, même sur mobile où la barre d'adresse dynamique perturbe
+     souvent le calcul de la hauteur de la page. */
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+}
+
+.bg-wallpaper-dots {
+  background-image: radial-gradient(circle, currentColor 1px, transparent 1px);
+  background-size: 20px 20px;
+  color: rgb(161 161 170 / 0.4);
+}
+
+/* Fonds d'écran de conversation animés : un dégradé dont la position se
+   déplace doucement en boucle, pour un effet plus vivant qu'une couleur
+   plate ou un dégradé figé */
+@keyframes wallpaper-gradient-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.bg-wallpaper-animated-warm {
+  background: linear-gradient(-45deg, #f97316, #ec4899, #a855f7, #f97316);
+  background-size: 400% 400%;
+  animation: wallpaper-gradient-shift 15s ease infinite;
+}
+
+.bg-wallpaper-animated-cool {
+  background: linear-gradient(-45deg, #06b6d4, #3b82f6, #6366f1, #06b6d4);
+  background-size: 400% 400%;
+  animation: wallpaper-gradient-shift 15s ease infinite;
+}
+
+/* Barre de scroll personnalisée, fine et discrète, utilisée sur toutes les
+   zones scrollables de l'app (conversation, sidebar, modales, emoji picker...) */
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(161 161 170 / 0.5) transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgb(161 161 170 / 0.5);
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(113 113 122 / 0.7);
+}
+
+.dark .custom-scrollbar {
+  scrollbar-color: rgb(82 82 91 / 0.6) transparent;
+}
+
+.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgb(82 82 91 / 0.6);
+}
+
+.dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(113 113 122 / 0.8);
 }
