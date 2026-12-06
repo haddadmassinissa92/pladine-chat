@@ -453,6 +453,7 @@ export default function Sidebar() {
     setSelectedAccent(id);
   };
   const [uploading, setUploading] = useState(false);
+  const [avatarUploadError, setAvatarUploadError] = useState("");
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -847,10 +848,18 @@ export default function Sidebar() {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
-    await updateProfile(file);
-    setUploading(false);
-    setShowMyProfile(false);
-    if (fileInputRef.current) fileInputRef.current.value = "";
+    setAvatarUploadError("");
+    try {
+      const result = await updateProfile(file);
+      if (result.success) {
+        setShowMyProfile(false);
+      } else {
+        setAvatarUploadError(result.message);
+      }
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   };
 
   const handleChangePassword = async () => {
@@ -1394,38 +1403,40 @@ export default function Sidebar() {
             className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-sm text-center max-h-[85vh] overflow-y-auto custom-scrollbar"
             onClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => authUser?.avatar && setShowMyProfileZoom(true)}
-              disabled={!authUser?.avatar}
-              className="relative disabled:cursor-default mx-auto block w-fit"
-              aria-label="Agrandir ma photo de profil"
-            >
-              <Avatar
-                src={authUser?.avatar}
-                fallback={authUser?.username?.[0]?.toUpperCase() || "?"}
-                colorClass="bg-accent-600"
-                size="w-24 h-24 text-3xl mx-auto"
-              />
-              <span
-                role="button"
-                tabIndex={0}
-                onClick={(e) => {
-                  e.stopPropagation();
+            <div className="relative mx-auto w-fit">
+              <button
+                type="button"
+                onClick={() => authUser?.avatar && setShowMyProfileZoom(true)}
+                disabled={!authUser?.avatar}
+                className="block w-fit disabled:cursor-default"
+                aria-label="Agrandir ma photo de profil"
+              >
+                <Avatar
+                  src={authUser?.avatar}
+                  fallback={authUser?.username?.[0]?.toUpperCase() || "?"}
+                  colorClass="bg-accent-600"
+                  size="w-24 h-24 text-3xl mx-auto"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setAvatarUploadError("");
                   fileInputRef.current?.click();
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.stopPropagation();
-                    fileInputRef.current?.click();
-                  }
-                }}
-                aria-label="Changer la photo"
-                className="absolute bottom-0 right-0 bg-accent-600 hover:bg-accent-700 transition text-white rounded-full w-8 h-8 flex items-center justify-center border-2 border-white dark:border-zinc-900"
+                disabled={uploading}
+                aria-label="Changer la photo de profil"
+                className="absolute bottom-0 right-0 bg-accent-600 hover:bg-accent-700 transition text-white rounded-full w-8 h-8 flex items-center justify-center border-2 border-white dark:border-zinc-900 disabled:opacity-60"
               >
                 <Camera size={14} strokeWidth={2} />
-              </span>
-            </button>
+              </button>
+            </div>
+            {avatarUploadError && (
+              <p role="alert" className="text-xs text-red-600 mt-2">
+                {avatarUploadError}
+              </p>
+            )}
             {isEditingUsername ? (
               <div className="flex items-center gap-1 justify-center mt-3">
                 <input
