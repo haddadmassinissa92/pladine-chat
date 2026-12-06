@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { api, getErrorMessage } from '../../src/api/client';
-import { ActionButton, Card, Field, Heading, Notice, Page } from '../../src/components/ui';
+import { fetchAllContacts } from '../../src/api/contacts';
+import { ActionButton, Avatar, Card, EmptyState, Field, Heading, Notice, Page } from '../../src/components/ui';
 import { useTheme } from '../../src/theme';
 
 export default function GroupsScreen() {
@@ -21,13 +22,13 @@ export default function GroupsScreen() {
   const refresh = useCallback(async () => {
     setError('');
     try {
-      const [groupsRes, contactsRes, invitesRes] = await Promise.all([
+      const [groupsRes, contactsList, invitesRes] = await Promise.all([
         api.get('/groups'),
-        api.get('/users?page=1'),
+        fetchAllContacts(),
         api.get('/groups/invites/pending'),
       ]);
       setGroups(groupsRes.data || []);
-      setContacts(contactsRes.data.users || []);
+      setContacts(contactsList);
       setInvites(invitesRes.data.invites || []);
     } catch (requestError) {
       setError(getErrorMessage(requestError));
@@ -45,6 +46,7 @@ export default function GroupsScreen() {
   };
 
   const createGroup = async () => {
+    if (creating) return;
     if (!name.trim()) {
       setError('Saisis un nom pour le groupe.');
       return;
@@ -78,65 +80,107 @@ export default function GroupsScreen() {
   };
 
   return (
-    <Page style={{ paddingTop: 22 }}>
-      <Heading title="Groupes" subtitle="Crée un espace de discussion ou accepte une invitation." />
-      <Card style={{ gap: 12, marginTop: 4 }}>
-        <Text style={{ color: c.text, fontWeight: '800', fontSize: 17 }}>Créer un groupe</Text>
-        <Field label="Nom du groupe" value={name} onChangeText={setName} autoCapitalize="sentences" />
-        <Text style={{ color: c.muted }}>Inviter des contacts (facultatif)</Text>
-        <View style={{ maxHeight: 150 }}>
-          <FlatList
-            data={contacts}
-            keyExtractor={(item) => item._id}
-            renderItem={({ item }) => {
-              const isSelected = selected.includes(item._id);
-              return (
-                <Pressable onPress={() => togglePerson(item._id)} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 }}>
-                  <Text style={{ color: c.text }}>{item.username}</Text>
-                  <Ionicons name={isSelected ? 'checkbox' : 'square-outline'} size={20} color={c.primary} />
-                </Pressable>
-              );
-            }}
-          />
-        </View>
-        <ActionButton title="Créer le groupe" onPress={createGroup} loading={creating} />
-      </Card>
-      <Notice>{error}</Notice>
-      {invites.length > 0 ? (
-        <View style={{ gap: 9, marginTop: 14 }}>
-          <Text style={{ color: c.text, fontWeight: '800', fontSize: 17 }}>Invitations reçues</Text>
-          {invites.map((invite) => (
-            <Card key={invite.groupId} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={{ color: c.text, flex: 1 }}>{invite.groupName}</Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Pressable onPress={() => respondInvite(invite, 'accept')}><Ionicons name="checkmark-circle" size={27} color={c.success} /></Pressable>
-                <Pressable onPress={() => respondInvite(invite, 'decline')}><Ionicons name="close-circle" size={27} color={c.danger} /></Pressable>
-              </View>
-            </Card>
-          ))}
-        </View>
-      ) : null}
-      <Text style={{ color: c.text, fontWeight: '800', fontSize: 17, marginTop: 18, marginBottom: 8 }}>Mes groupes</Text>
-      {busy ? <ActivityIndicator color={c.primary} /> : (
-        <FlatList
-          data={groups}
-          keyExtractor={(item) => item._id}
-          contentContainerStyle={{ gap: 9, paddingBottom: 20 }}
-          ListEmptyComponent={<Text style={{ color: c.muted }}>Tu n'as pas encore de groupe.</Text>}
-          renderItem={({ item }) => (
-            <Card
-              onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: item._id, kind: 'group', title: item.name } })}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
-            >
-              <Ionicons name="people-circle" size={28} color={c.primary} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: c.text, fontWeight: '700' }}>{item.name}</Text>
-                <Text numberOfLines={1} style={{ color: c.muted }}>{item.lastMessage?.text || 'Aucun message'}</Text>
-              </View>
-            </Card>
+    <Page style={{ padding: 0 }}>
+      <ScrollView
+        contentContainerStyle={{ padding: 20, paddingTop: 22, paddingBottom: 28, gap: 16 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Heading eyebrow="TES COMMUNAUTÉS" title="Groupes" subtitle="Crée un espace de discussion ou accepte une invitation." />
+        <Card style={{ gap: 13 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ width: 38, height: 38, borderRadius: 13, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="people-outline" size={20} color={c.primary} />
+            </View>
+            <Text style={{ color: c.text, fontWeight: '800', fontSize: 17 }}>Créer un groupe</Text>
+          </View>
+          <Field label="Nom du groupe" value={name} onChangeText={setName} autoCapitalize="sentences" returnKeyType="done" />
+          <Text style={{ color: c.muted, fontSize: 13, fontWeight: '600' }}>Inviter des contacts (facultatif)</Text>
+          {contacts.length ? (
+            <ScrollView nestedScrollEnabled style={{ maxHeight: 176 }} contentContainerStyle={{ gap: 5 }}>
+              {contacts.map((person) => {
+                const isSelected = selected.includes(person._id);
+                return (
+                  <Pressable
+                    key={person._id}
+                    onPress={() => togglePerson(person._id)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isSelected }}
+                    style={{
+                      minHeight: 48,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                      paddingHorizontal: 9,
+                      borderRadius: 12,
+                      backgroundColor: isSelected ? c.accent : 'transparent',
+                    }}
+                  >
+                    <Avatar name={person.username} image={person.avatar} size={34} />
+                    <Text numberOfLines={1} style={{ flex: 1, color: c.text, fontWeight: '600' }}>{person.username}</Text>
+                    <Ionicons name={isSelected ? 'checkmark-circle' : 'ellipse-outline'} size={21} color={isSelected ? c.primary : c.muted} />
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <Text style={{ color: c.muted, fontSize: 13 }}>Ajoute d’abord des contacts pour les inviter.</Text>
           )}
-        />
-      )}
+          <ActionButton title="Créer le groupe" onPress={createGroup} loading={creating} disabled={!name.trim()} />
+        </Card>
+
+        <Notice>{error}</Notice>
+
+        {invites.length > 0 ? (
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: c.text, fontWeight: '800', fontSize: 17 }}>Invitations reçues</Text>
+            {invites.map((invite) => (
+              <Card key={invite.groupId} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Avatar name={invite.groupName} group size={42} />
+                <Text numberOfLines={2} style={{ color: c.text, flex: 1, fontWeight: '700' }}>{invite.groupName}</Text>
+                <Pressable
+                  onPress={() => respondInvite(invite, 'accept')}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Accepter l'invitation à ${invite.groupName}`}
+                  style={{ padding: 5 }}
+                >
+                  <Ionicons name="checkmark-circle" size={27} color={c.success} />
+                </Pressable>
+                <Pressable
+                  onPress={() => respondInvite(invite, 'decline')}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Refuser l'invitation à ${invite.groupName}`}
+                  style={{ padding: 5 }}
+                >
+                  <Ionicons name="close-circle" size={27} color={c.danger} />
+                </Pressable>
+              </Card>
+            ))}
+          </View>
+        ) : null}
+
+        <View style={{ gap: 10 }}>
+          <Text style={{ color: c.text, fontWeight: '800', fontSize: 17 }}>Mes groupes</Text>
+          {busy ? <ActivityIndicator color={c.primary} style={{ paddingVertical: 16 }} /> : groups.length ? (
+            groups.map((item) => (
+              <Card
+                key={item._id}
+                onPress={() => router.push({ pathname: '/conversation/[id]', params: { id: item._id, kind: 'group', title: item.name } })}
+                accessibilityLabel={`Ouvrir le groupe ${item.name}`}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
+              >
+                <Avatar name={item.name} group size={46} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: c.text, fontWeight: '700' }}>{item.name}</Text>
+                  <Text numberOfLines={1} style={{ color: c.muted, marginTop: 3 }}>{item.lastMessage?.text || 'Aucun message pour le moment'}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={c.muted} />
+              </Card>
+            ))
+          ) : (
+            <EmptyState icon="people-outline" title="Aucun groupe pour le moment" description="Crée ton premier groupe pour discuter à plusieurs." />
+          )}
+        </View>
+      </ScrollView>
     </Page>
   );
 }

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Link, useRouter } from 'expo-router';
-import { KeyboardAvoidingView, Platform, Text, View } from 'react-native';
-import { ActionButton, Field, Heading, Notice, Page } from '../../src/components/ui';
+import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { ActionButton, BrandLogo, Field, Heading, Notice, Page } from '../../src/components/ui';
 import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
 
 export default function LoginScreen() {
+  // Les champs restent locaux à l'écran; le store gère la session partagée.
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -15,7 +16,9 @@ export default function LoginScreen() {
   const router = useRouter();
   const c = useTheme();
 
+  // Authentifie l'utilisateur, affiche les erreurs et ouvre les onglets en cas de succès.
   const submit = async () => {
+    if (!email.trim() || !password || busy) return;
     setError('');
     setBusy(true);
     const result = await signIn(email.trim(), password);
@@ -28,19 +31,42 @@ export default function LoginScreen() {
   };
 
   return (
-    <Page style={{ justifyContent: 'center', gap: 18 }}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ gap: 18 }}>
-        <View style={{ width: 58, height: 58, borderRadius: 20, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ color: c.onPrimary, fontSize: 26, fontWeight: '900' }}>P</Text>
-        </View>
-        <Heading title="Ravi de te revoir" subtitle="Connecte-toi pour retrouver tes conversations." />
-        <Field label="Adresse e-mail" value={email} onChangeText={setEmail} keyboardType="email-address" />
-        <Field label="Mot de passe" value={password} onChangeText={setPassword} secureTextEntry />
-        <Notice>{error || bootstrapError}</Notice>
-        <ActionButton title="Se connecter" onPress={submit} loading={busy} />
-        <Link href="/(auth)/signup" style={{ color: c.primary, textAlign: 'center', fontWeight: '700' }}>
-          Créer un compte
-        </Link>
+    <Page style={{ padding: 22 }}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', gap: 22, paddingVertical: 18 }}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={{ gap: 22 }}>
+            {/* Formulaire de connexion et accès au parcours de création de compte. */}
+            <BrandLogo size={64} />
+            <Heading eyebrow="PLADICHAT" title="Ravi de te revoir" subtitle="Connecte-toi pour retrouver tes conversations." />
+            <Field
+              label="Adresse e-mail"
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoComplete="email"
+              textContentType="emailAddress"
+              returnKeyType="next"
+            />
+            <Field
+              label="Mot de passe"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoComplete="current-password"
+              textContentType="password"
+              returnKeyType="done"
+              onSubmitEditing={submit}
+            />
+            <Notice>{error || bootstrapError}</Notice>
+            <ActionButton title="Se connecter" onPress={submit} loading={busy} disabled={!email.trim() || !password} />
+            <Link href="/(auth)/signup" style={{ color: c.primary, textAlign: 'center', fontWeight: '700' }}>
+              Créer un compte
+            </Link>
+          </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </Page>
   );

@@ -20,8 +20,11 @@ const {
   changePassword,
   deleteAccount,
   toggleBlockUser,
+  reportUser,
   subscribeToPush,
   unsubscribeFromPush,
+  subscribeToMobilePush,
+  unsubscribeFromMobilePush,
   toggleMuteConversation,
   toggleHideOnlineStatus,
   exportUserData,
@@ -43,7 +46,7 @@ const {
  } = require('../controllers/user.controller');
 
 // fonction qui recupere les utilisateurs connecter
-const { getOnlineUserIds } = require('../socket');
+const { getVisibleOnlineUserIds } = require('../socket');
 
 // creation et demarrage du router
 const router = express.Router();
@@ -63,6 +66,15 @@ const passwordSensitiveLimiter = rateLimit({
   },
 });
 
+const reportLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user._id.toString(),
+  message: { message: 'Trop de signalements. Réessaie plus tard.' },
+});
+
 // Petit middleware réutilisable : vérifie si les règles de validation
 // définies juste avant ont été respectées, et bloque la requête avec un
 // message clair sinon, avant qu'elle n'atteigne le contrôleur
@@ -79,8 +91,8 @@ const validate = (req, res, next) => {
 const changePasswordValidation = [
   body('currentPassword').notEmpty().withMessage('Le mot de passe actuel est requis.'),
   body('newPassword')
-    .isLength({ min: 6 })
-    .withMessage('Le nouveau mot de passe doit contenir au moins 6 caractères.'),
+    .isLength({ min: 8, max: 72 })
+    .withMessage('Le nouveau mot de passe doit contenir entre 8 et 72 caractères.'),
 ];
 
 // Règle de validation pour la suppression de compte : le mot de passe de
@@ -101,6 +113,24 @@ const pushSubscribeValidation = [
   body('endpoint').isURL().withMessage('Souscription push invalide.'),
   body('keys.p256dh').notEmpty().withMessage('Souscription push invalide.'),
   body('keys.auth').notEmpty().withMessage('Souscription push invalide.'),
+];
+
+const mobilePushTokenValidation = [
+  body('token')
+    .matches(/^(ExponentPushToken|ExpoPushToken)\[[^\]]+\]$/)
+    .withMessage('Jeton de notification mobile invalide.'),
+];
+
+const reportValidation = [
+  param('id').isMongoId().withMessage('Utilisateur invalide.'),
+  body('reason')
+    .isIn(['harassment', 'spam', 'inappropriate', 'other'])
+    .withMessage('Choisis un motif de signalement valide.'),
+  body('details')
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ max: 500 })
+    .withMessage('Le détail ne peut pas dépasser 500 caractères.'),
 ];
 
 // Règle de validation pour le changement de nom d'utilisateur
@@ -131,8 +161,14 @@ router.put('/username', protect, updateUsernameValidation, validate, updateUsern
 router.put('/email', protect, body('email').trim().isEmail().withMessage('Adresse email invalide.'), validate, updateEmail);
 router.put('/disappearing-timer/:conversationId', protect, setDisappearingTimer);
 router.get('/lookup/:username', protect, usernameParamValidation, validate, lookupUserByUsername);
-router.get('/online', protect, (req, res) => {
-  res.status(200).json(getOnlineUserIds());
+// Personnes en ligne visibles pour l'utilisateur connecté : celles qui se sont
+// masquées à son égard n'apparaissent pas (comme dans la diffusion temps réel)
+router.get('/online', protect, async (req, res) => {
+  try {
+    res.status(200).json(await getVisibleOnlineUserIds(req.user._id));
+  } catch (error) {
+    res.status(500).json({ message: 'Erreur serveur.' });
+  }
 });
 router.put('/profile', protect, upload.single('avatar'), updateProfile);
 router.put(
@@ -144,6 +180,7 @@ router.put(
   changePassword,
 );
 router.put('/block/:id', protect, blockUserValidation, validate, toggleBlockUser);
+router.post('/report/:id', protect, reportLimiter, reportValidation, validate, reportUser);
 router.delete(
   '/account',
   protect,
@@ -160,6 +197,8 @@ router.post(
   subscribeToPush,
 );
 router.post('/push-unsubscribe', protect, unsubscribeFromPush);
+router.post('/push-subscribe-native', protect, mobilePushTokenValidation, validate, subscribeToMobilePush);
+router.post('/push-unsubscribe-native', protect, mobilePushTokenValidation, validate, unsubscribeFromMobilePush);
 router.put('/mute/:id', protect, toggleMuteConversation);
 router.put('/hide-online-status/:id', protect, blockUserValidation, validate, toggleHideOnlineStatus);
 router.get('/export-data', protect, exportUserData);

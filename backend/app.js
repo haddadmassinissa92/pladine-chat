@@ -8,9 +8,11 @@ dns.setServers(['8.8.8.8', '8.8.4.4']);
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const mongoose = require('mongoose');
 const logger = require('./logger');
+const { getAllowedOrigins, normalize } = require('./config/origins');
 
 // Importer l'app Express et le serveur HTTP/socket.io partagés
 const { app } = require('./socket');
@@ -33,15 +35,38 @@ const groupRoutes = require('./routes/group.route');
 
 app.disable('etag');
 
+// Le serveur est derrière le proxy de l'hébergeur (Render) : sans cette ligne,
+// tous les utilisateurs partageraient la même adresse IP pour les limiteurs de
+// tentatives, et 10 connexions en 15 minutes bloqueraient tout le monde.
+app.set('trust proxy', 1);
+
+// En-têtes de sécurité standard (anti-clickjacking, anti-sniffing, HSTS…)
+app.use(helmet());
+
 // Configurer les middlewares
 app.use(cors({
-  origin: process.env.CLIENT_URL || 'http://localhost:3000',
+  origin: getAllowedOrigins(),
   credentials: true,
 }));
 
 // Configurer le parsing JSON et les cookies
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
+
+// Protection CSRF : un site malveillant peut faire envoyer au navigateur d'un
+// utilisateur connecté un formulaire vers l'API (le cookie part tout seul, car il
+// est en sameSite "none" en production). Le navigateur indique alors l'origine
+// du site d'où vient la requête : si ce n'est pas notre frontend, on refuse.
+// Ne sont pas concernés : les requêtes sans en-tête Origin (outils, tests) et
+// celles qui s'authentifient avec un jeton Bearer (appli mobile).
+app.use((req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  if (req.headers.authorization) return next();
+  const origin = req.get('origin');
+  if (!origin) return next();
+  if (getAllowedOrigins().includes(normalize(origin))) return next();
+  return res.status(403).json({ message: 'Origine non autorisée.' });
+});
 
 
 // Connecter à MongoDB : sauf en environnement de test, où les tests gèrent
@@ -87,6 +112,23 @@ app.use((req, res) => {
 
 // Gérer les erreurs serveur
 app.use((err, req, res, next) => {
+  // Erreurs de la requête elle-même : on répond poliment, sans détails techniques
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ message: 'Requête invalide.' });
+  }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ message: 'Requête trop volumineuse.' });
+  }
+  if (err && err.name === 'MulterError') {
+    const tooLarge = err.code === 'LIMIT_FILE_SIZE';
+    return res.status(tooLarge ? 413 : 400).json({
+      message: tooLarge ? 'Fichier trop volumineux (8 Mo maximum).' : 'Envoi de fichier invalide.',
+    });
+  }
+  if (err && err.expose && err.status && err.status < 500) {
+    return res.status(err.status).json({ message: err.message });
+  }
+
   logger.error({ err, path: req.path, method: req.method }, 'Erreur serveur non gérée');
   res.status(500).json({ message: 'Erreur serveur' });
 });

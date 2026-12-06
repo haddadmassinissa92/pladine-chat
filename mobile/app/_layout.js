@@ -1,22 +1,40 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, View } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { useAuthStore } from '../src/store/auth';
+import { usePreferencesStore } from '../src/store/preferences';
 import { useTheme } from '../src/theme';
 
+// Définit le comportement des notifications lorsqu'elles arrivent au premier plan.
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
+
 export default function RootLayout() {
+  // La racine attend le chargement de la session avant d'afficher les routes.
   const ready = useAuthStore((state) => state.ready);
   const bootstrap = useAuthStore((state) => state.bootstrap);
+  const hydrateTheme = usePreferencesStore((state) => state.hydrateTheme);
   const user = useAuthStore((state) => state.user);
   const segments = useSegments();
   const router = useRouter();
   const c = useTheme();
+  const handledNotificationId = useRef(null);
 
+  // Restaure la session et le thème enregistrés sur l'appareil au démarrage.
   useEffect(() => {
     bootstrap();
-  }, [bootstrap]);
+    hydrateTheme();
+  }, [bootstrap, hydrateTheme]);
 
+  // Empêche l'accès aux onglets sans session et renvoie les comptes connectés vers l'application.
   useEffect(() => {
     if (!ready) return;
     const inAuth = segments[0] === '(auth)';
@@ -24,6 +42,38 @@ export default function RootLayout() {
     if (user && inAuth) router.replace('/(tabs)');
   }, [ready, user, segments, router]);
 
+  // Une notification ouverte mène directement à la conversation qu'elle concerne.
+  useEffect(() => {
+    const openConversation = (response) => {
+      if (!ready || !user) return;
+      const notification = response.notification.request;
+      const data = notification.content.data || {};
+      if (typeof data.conversationId !== 'string') return;
+      if (notification.identifier === handledNotificationId.current) return;
+      handledNotificationId.current = notification.identifier;
+      router.push({
+        pathname: '/conversation/[id]',
+        params: {
+          id: data.conversationId,
+          kind: data.isGroup ? 'group' : 'private',
+          title: typeof data.conversationTitle === 'string' ? data.conversationTitle : 'Conversation',
+        },
+      });
+    };
+
+    const subscription = Notifications.addNotificationResponseReceivedListener(openConversation);
+    if (ready && user) {
+      Notifications.getLastNotificationResponseAsync()
+        .then((response) => {
+          if (response) openConversation(response);
+        })
+        .catch((error) => console.error('Unable to open the notification destination.', error));
+    }
+
+    return () => subscription.remove();
+  }, [ready, user?._id, router]);
+
+  // Le contenu privé n'est affiché qu'après la vérification initiale de la session.
   if (!ready) {
     return (
       <View style={{ flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center' }}>
@@ -34,7 +84,7 @@ export default function RootLayout() {
 
   return (
     <>
-      <StatusBar style={c.bg === '#10111A' ? 'light' : 'dark'} />
+      <StatusBar style={c.bg === '#0a0a0a' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }} />
     </>
   );

@@ -11,7 +11,12 @@ const User = require("../models/user.model");
 const Message = require("../models/message.model");
 const Group = require("../models/group.model");
 const PushSubscription = require("../models/pushSubscription.model");
+const MobilePushToken = require("../models/mobilePushToken.model");
+const UserReport = require("../models/userReport.model");
+const ScheduledMessage = require("../models/scheduledMessage.model");
 const logger = require("../logger");
+const { generateTokenAndSetCookie, clearSessionCookie, withMobileToken } = require("../utils/session");
+const { cleanMimeType } = require("../middlewares/multer.middleware");
 const { getReceiverSocketId, io, broadcastOnlineUsers } = require("../socket");
 
 // Nombre de contacts chargés par page (premier chargement, puis à chaque
@@ -54,8 +59,11 @@ exports.getUsersForSidebar = async (req, res) => {
 
     // Tri stable par nom d'utilisateur, pour que l'ordre des pages reste
     // cohérent d'un appel à l'autre (indispensable pour une pagination fiable)
+    // Liste blanche : on n'expose que ce dont l'interface a besoin. Avant, la fiche
+    // complète était renvoyée (jetons de réinitialisation, liste des personnes
+    // bloquées, contacts...) à tous les contacts de l'utilisateur.
     const users = await User.find(filter)
-      .select("-password")
+      .select("username email avatar isOnline lastSeen blockedUsers")
       .sort({ username: 1 })
       .skip(skip)
       .limit(CONTACTS_PER_PAGE);
@@ -81,8 +89,14 @@ exports.getUsersForSidebar = async (req, res) => {
         });
 
         // Restitution du profil enrichi des propriétés temporelles et du volume d'éléments non lus
+        // On ne révèle que le fait que CE contact m'a bloqué (l'interface en a
+        // besoin), jamais la liste des autres personnes qu'il a bloquées
+        const { blockedUsers, ...profile } = user.toObject();
         return {
-          ...user.toObject(),
+          ...profile,
+          blockedUsers: (blockedUsers || []).filter(
+            (blockedId) => blockedId.toString() === loggedInUserId.toString(),
+          ),
           lastMessage: lastMessage || null,
           unreadCount,
         };
@@ -111,7 +125,9 @@ exports.discoverUsers = async (req, res) => {
     const loggedInUserId = req.user._id;
     const search = req.query.search?.trim();
 
-    if (!search) {
+    // Au moins 2 caractères : une recherche d'une lettre listerait la moitié de
+    // l'annuaire
+    if (!search || search.length < 2) {
       return res.status(200).json({ users: [] });
     }
 
@@ -128,9 +144,11 @@ exports.discoverUsers = async (req, res) => {
     const regex = new RegExp(escapeRegex(search), "i");
     const users = await User.find({
       _id: { $ne: loggedInUserId, $nin: [...alreadyAddedIds, ...pendingIds] },
-      $or: [{ username: regex }, { email: regex }],
+      // Recherche par nom d'utilisateur uniquement : chercher aussi dans les emails
+      // permettait de les récupérer en masse
+      username: regex,
     })
-      .select("username email avatar")
+      .select("username avatar")
       .limit(15);
 
     res.status(200).json({ users });
@@ -324,7 +342,8 @@ exports.getContactRequests = async (req, res) => {
   try {
     const user = await User.findById(req.user._id)
       .select("incomingContactRequests")
-      .populate("incomingContactRequests", "username avatar email");
+      // Pas d'email : quelqu'un qui t'envoie une demande ne doit pas te révéler son adresse
+      .populate("incomingContactRequests", "username avatar");
 
     res.status(200).json({ requests: user?.incomingContactRequests || [] });
   } catch (error) {
@@ -384,7 +403,7 @@ exports.getSentContactRequests = async (req, res) => {
   try {
     const targets = await User.find({
       incomingContactRequests: req.user._id,
-    }).select("username avatar email");
+    }).select("username avatar");
 
     res.status(200).json({ requests: targets });
   } catch (error) {
@@ -435,8 +454,14 @@ exports.updateProfile = async (req, res) => {
       return res.status(400).json({ message: "Aucune image fournie." });
     }
 
+    // Un avatar est forcément une image (le middleware d'envoi accepte aussi l'audio)
+    const fileType = cleanMimeType(req.file.mimetype);
+    if (!fileType.startsWith("image/")) {
+      return res.status(400).json({ message: "Le fichier doit être une image." });
+    }
+
     // Encodage du tampon binaire en chaîne textuelle normalisée Base64 préfixée par son type MIME
-    const base64File = `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`;
+    const base64File = `data:${fileType};base64,${req.file.buffer.toString("base64")}`;
 
     // Téléversement du fichier d'illustration vers le sous-dossier spécifié de l'infrastructure Cloudinary
     const uploadResponse = await cloudinary.uploader.upload(base64File, {
@@ -484,14 +509,91 @@ exports.changePassword = async (req, res) => {
 
     // Génération d'une nouvelle empreinte numérique sécurisée et sauvegarde en base de données
     user.password = await bcrypt.hash(newPassword, 10);
+    // Les autres appareils (et un éventuel intrus) sont déconnectés ; cette session
+    // reçoit un nouveau jeton et reste ouverte (l'appli mobile le lit dans "accessToken")
+    user.tokenVersion += 1;
     await user.save();
+    const token = generateTokenAndSetCookie(user._id, user.tokenVersion, res);
 
     // Renvoi de la notification de succès confirmant la mise à jour du système d'authentification
-    res.status(200).json({ message: "Mot de passe modifié avec succès." });
+    res
+      .status(200)
+      .json(withMobileToken(req, token, { message: "Mot de passe modifié avec succès." }));
   } catch (error) {
     logger.error({ err: error }, "Erreur lors du changement de mot de passe");
     res.status(500).json({ message: "Erreur serveur." });
   }
+};
+
+// Supprime tout ce qui se rapporte à un utilisateur avant de supprimer son compte.
+// Limites connues : les fichiers (photos, notes vocales) qu'il a envoyés restent sur
+// Cloudinary (un fichier peut être partagé par un message transféré, on ne le
+// supprime donc pas à l'aveugle) ; seul son avatar est effacé. Les signalements
+// dont il est la cible sont conservés pour la modération.
+const eraseUserData = async (user) => {
+  const id = user._id;
+  const idStr = id.toString();
+
+  // Groupes qu'il a créés : la propriété passe à un administrateur (sinon au plus
+  // ancien membre) ; s'il était seul, le groupe et ses messages disparaissent
+  const ownedGroups = await Group.find({ createdBy: id }).select("members admins createdBy");
+  for (const group of ownedGroups) {
+    const remaining = group.members.filter((m) => m.toString() !== idStr);
+    if (remaining.length === 0) {
+      await Message.deleteMany({ group: group._id });
+      await ScheduledMessage.deleteMany({ group: group._id });
+      await Group.deleteOne({ _id: group._id });
+    } else {
+      const nextOwner = group.admins.find((a) => a.toString() !== idStr) || remaining[0];
+      group.createdBy = nextOwner;
+      if (!group.admins.some((a) => a.toString() === nextOwner.toString())) {
+        group.admins.push(nextOwner);
+      }
+      await group.save();
+    }
+  }
+
+  await Promise.all([
+    // Messages envoyés ou reçus (conversations privées) et réactions laissées ailleurs
+    Message.deleteMany({ $or: [{ sender: id }, { receiver: id }] }),
+    Message.updateMany({ "reactions.user": id }, { $pull: { reactions: { user: id } } }),
+    Message.updateMany({ readBy: id }, { $pull: { readBy: id } }),
+    ScheduledMessage.deleteMany({ $or: [{ sender: id }, { receiver: id }] }),
+    PushSubscription.deleteMany({ user: id }),
+    MobilePushToken.deleteMany({ user: id }),
+    UserReport.deleteMany({ reporter: id }),
+    // Il quitte tous les groupes restants
+    Group.updateMany(
+      {},
+      { $pull: { members: id, admins: id, blockedMembers: id, pendingInvites: id, joinRequests: id } },
+    ),
+    // Il disparaît des listes des autres utilisateurs
+    User.updateMany(
+      {},
+      {
+        $pull: {
+          contacts: id,
+          blockedUsers: id,
+          incomingContactRequests: id,
+          hiddenFromOnlineStatus: id,
+        },
+      },
+    ),
+    User.updateMany(
+      { [`disappearingTimers.${idStr}`]: { $exists: true } },
+      { $unset: { [`disappearingTimers.${idStr}`]: "" } },
+    ),
+  ]);
+
+  // Avatar sur Cloudinary (au mieux : un échec ne doit pas bloquer la suppression)
+  try {
+    const match = user.avatar?.match(/\/upload\/(?:v\d+\/)?(chat-app\/avatars\/[^./]+)/);
+    if (match) await cloudinary.uploader.destroy(match[1]);
+  } catch (error) {
+    logger.warn({ err: error }, "Avatar non supprimé de Cloudinary");
+  }
+
+  await User.findByIdAndDelete(id);
 };
 
 // Fonction de résiliation de compte : exige une confirmation par mot de passe, supprime définitivement l'enregistrement utilisateur,
@@ -511,15 +613,12 @@ exports.deleteAccount = async (req, res) => {
       return res.status(401).json({ message: "Mot de passe incorrect." });
     }
 
-    // Retrait irréversible et suppression du document utilisateur au sein de la base MongoDB
-    await User.findByIdAndDelete(req.user._id);
+    // Suppression de toutes les données de l'utilisateur (messages, groupes,
+    // abonnements push, messages programmés, traces chez les autres), puis du compte
+    await eraseUserData(user);
 
     // Invalidation immédiate du jeton d'accès stocké côté client par effacement des cookies de session
-    res.clearCookie("token", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-    });
+    clearSessionCookie(res);
 
     // Envoi de la notification de clôture définitive du compte utilisateur
     res.status(200).json({ message: "Compte supprimé avec succès." });
@@ -569,6 +668,32 @@ exports.toggleBlockUser = async (req, res) => {
   }
 };
 
+exports.reportUser = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (id === req.user._id.toString()) {
+      return res.status(400).json({ message: "Tu ne peux pas signaler ton propre compte." });
+    }
+
+    const reportedUser = await User.findById(id).select("_id");
+    if (!reportedUser) {
+      return res.status(404).json({ message: "Utilisateur introuvable." });
+    }
+
+    await UserReport.create({
+      reporter: req.user._id,
+      reportedUser: reportedUser._id,
+      reason: req.body.reason,
+      details: req.body.details?.trim() || "",
+    });
+
+    res.status(201).json({ message: "Signalement transmis." });
+  } catch (error) {
+    logger.error({ err: error }, "Erreur lors de la création d'un signalement");
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
 // Enregistre (ou met à jour) la souscription push de l'appareil/navigateur
 // actuel pour l'utilisateur connecté, afin de pouvoir lui envoyer des
 // notifications même quand l'application est fermée
@@ -602,6 +727,31 @@ exports.unsubscribeFromPush = async (req, res) => {
     res.status(200).json({ message: "Désabonné des notifications push." });
   } catch (error) {
     logger.error({ err: error }, "Erreur lors du désabonnement des notifications push");
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+exports.subscribeToMobilePush = async (req, res) => {
+  try {
+    const { token } = req.body;
+    await MobilePushToken.findOneAndUpdate(
+      { token },
+      { user: req.user._id, token },
+      { upsert: true },
+    );
+    res.status(200).json({ message: "Notifications mobiles activées." });
+  } catch (error) {
+    logger.error({ err: error }, "Erreur lors de l'abonnement mobile aux notifications push");
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+exports.unsubscribeFromMobilePush = async (req, res) => {
+  try {
+    await MobilePushToken.deleteOne({ token: req.body.token, user: req.user._id });
+    res.status(200).json({ message: "Notifications mobiles désactivées." });
+  } catch (error) {
+    logger.error({ err: error }, "Erreur lors du désabonnement mobile aux notifications push");
     res.status(500).json({ message: "Erreur serveur." });
   }
 };

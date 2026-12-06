@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { api, getErrorMessage } from '../../src/api/client';
-import { ActionButton, Card, Field, Heading, Notice, Page } from '../../src/components/ui';
+import { ActionButton, Avatar, Card, EmptyState, Field, Heading, Notice, Page } from '../../src/components/ui';
 import { useTheme } from '../../src/theme';
 
 export default function ContactsScreen() {
@@ -73,29 +72,62 @@ export default function ContactsScreen() {
 
   return (
     <Page style={{ paddingTop: 22 }}>
-      <Heading title="Contacts" subtitle="Trouve des personnes par nom d'utilisateur ou par e-mail." />
-      <View style={{ flexDirection: 'row', gap: 8, marginVertical: 8 }}>
-        <ActionButton title="Découvrir" secondary={mode !== 'discover'} onPress={() => setMode('discover')} />
-        <ActionButton title={`Demandes (${requests.length})`} secondary={mode !== 'requests'} onPress={() => setMode('requests')} />
+      <Heading eyebrow="TON RÉSEAU" title="Contacts" subtitle="Trouve des personnes et gère tes demandes." />
+      <View style={{ flexDirection: 'row', gap: 4, padding: 4, marginBottom: 14, borderRadius: 14, backgroundColor: c.accent }}>
+        {[
+          { key: 'discover', label: 'Découvrir' },
+          { key: 'requests', label: `Demandes (${requests.length})` },
+        ].map((tab) => {
+          const selectedTab = mode === tab.key;
+          return (
+            <Pressable
+              key={tab.key}
+              onPress={() => setMode(tab.key)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: selectedTab }}
+              style={{
+                flex: 1,
+                minHeight: 42,
+                borderRadius: 11,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: selectedTab ? c.surface : 'transparent',
+                borderWidth: selectedTab ? 1 : 0,
+                borderColor: c.border,
+              }}
+            >
+              <Text style={{ color: selectedTab ? c.primary : c.muted, fontSize: 13, fontWeight: '700' }}>{tab.label}</Text>
+            </Pressable>
+          );
+        })}
       </View>
       {mode === 'discover' ? (
         <>
-          <Field label="Recherche" value={query} onChangeText={setQuery} placeholder="Nom ou e-mail exact/partiel" />
+          <Field label="Recherche" value={query} onChangeText={setQuery} placeholder="Nom ou e-mail" returnKeyType="search" />
           {busy ? <ActivityIndicator color={c.primary} style={{ marginTop: 20 }} /> : null}
           <FlatList
             data={results}
             keyExtractor={(item) => item._id}
-            contentContainerStyle={{ gap: 10, paddingVertical: 12 }}
-            ListEmptyComponent={<Text style={{ color: c.muted, paddingVertical: 18 }}>{query ? 'Aucun résultat.' : 'Saisis un nom pour chercher.'}</Text>}
+            contentContainerStyle={{ gap: 10, paddingVertical: 12, flexGrow: 1 }}
+            ListEmptyComponent={(
+              <EmptyState
+                icon={query ? 'search-outline' : 'people-outline'}
+                title={query ? 'Aucun résultat' : 'Trouve tes contacts'}
+                description={query ? 'Essaie un autre nom ou une autre adresse e-mail.' : 'Saisis un nom pour commencer la recherche.'}
+              />
+            )}
             renderItem={({ item }) => (
               <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Avatar name={item.username} image={item.avatar} size={44} />
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: c.text, fontWeight: '700' }}>{item.username}</Text>
-                  <Text style={{ color: c.muted, marginTop: 3 }}>{item.email}</Text>
                 </View>
-                <Pressable onPress={() => sendRequest(item)} accessibilityRole="button">
-                  <Ionicons name="person-add" size={23} color={c.primary} />
-                </Pressable>
+                <ActionButton
+                  title="Ajouter"
+                  secondary
+                  onPress={() => sendRequest(item)}
+                  accessibilityLabel={`Envoyer une demande à ${item.username}`}
+                />
               </Card>
             )}
           />
@@ -104,15 +136,25 @@ export default function ContactsScreen() {
         <FlatList
           data={requests}
           keyExtractor={(item) => item._id}
-          contentContainerStyle={{ gap: 10, paddingVertical: 12 }}
-          ListEmptyComponent={<Text style={{ color: c.muted, paddingVertical: 18 }}>Aucune demande en attente.</Text>}
+          contentContainerStyle={{ gap: 10, paddingVertical: 12, flexGrow: 1 }}
+          ListEmptyComponent={(
+            <EmptyState
+              icon="mail-open-outline"
+              title="Aucune demande en attente"
+              description="Les nouvelles demandes apparaîtront ici."
+            />
+          )}
           renderItem={({ item }) => (
             <Card>
-              <Text style={{ color: c.text, fontWeight: '700' }}>{item.username}</Text>
-              <Text style={{ color: c.muted }}>{item.email}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
+                <Avatar name={item.username} image={item.avatar} size={44} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: c.text, fontWeight: '700' }}>{item.username}</Text>
+                </View>
+              </View>
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                <ActionButton title="Accepter" onPress={() => respond(item, 'accept')} />
-                <ActionButton title="Refuser" secondary onPress={() => respond(item, 'decline')} />
+                <View style={{ flex: 1 }}><ActionButton title="Accepter" onPress={() => respond(item, 'accept')} /></View>
+                <View style={{ flex: 1 }}><ActionButton title="Refuser" secondary onPress={() => respond(item, 'decline')} /></View>
               </View>
             </Card>
           )}

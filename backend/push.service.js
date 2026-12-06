@@ -2,6 +2,7 @@
 
 const webpush = require('web-push');
 const PushSubscription = require('./models/pushSubscription.model');
+const MobilePushToken = require('./models/mobilePushToken.model');
 const logger = require('./logger');
 
 const hasVapidKeys =
@@ -48,4 +49,57 @@ async function sendPushToUser(userId, payload) {
   }
 }
 
-module.exports = { sendPushToUser };
+async function sendExpoPushToUser(userId, payload) {
+  try {
+    const subscriptions = await MobilePushToken.find({ user: userId }).select('token');
+    if (subscriptions.length === 0) return;
+
+    const messages = subscriptions
+      .filter((subscription) => /^(ExponentPushToken|ExpoPushToken)\[[^\]]+\]$/.test(subscription.token))
+      .map((subscription) => ({
+        to: subscription.token,
+        title: payload.title,
+        body: payload.body,
+        sound: 'default',
+        data: payload.data || {},
+        channelId: 'messages',
+      }));
+
+    for (let offset = 0; offset < messages.length; offset += 100) {
+      const chunk = messages.slice(offset, offset + 100);
+      try {
+        const response = await fetch('https://exp.host/--/api/v2/push/send', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(chunk),
+        });
+        if (!response.ok) {
+          throw new Error(`Expo Push Service returned HTTP ${response.status}.`);
+        }
+        const result = await response.json();
+        const tickets = result.data;
+        if (!Array.isArray(tickets)) {
+          throw new Error('Expo Push Service returned an invalid ticket response.');
+        }
+        await Promise.all(tickets.map(async (ticket, index) => {
+          if (ticket.status !== 'error') return;
+          const token = chunk[index]?.to;
+          if (ticket.details?.error === 'DeviceNotRegistered' && token) {
+            await MobilePushToken.deleteOne({ token });
+            return;
+          }
+          logger.error({ ticket }, 'Erreur lors de l’envoi d’une notification mobile');
+        }));
+      } catch (error) {
+        logger.error({ err: error }, 'Erreur lors de l’envoi des notifications mobiles');
+      }
+    }
+  } catch (error) {
+    logger.error({ err: error }, 'Erreur lors de la récupération des jetons mobiles');
+  }
+}
+
+module.exports = { sendPushToUser, sendExpoPushToUser };

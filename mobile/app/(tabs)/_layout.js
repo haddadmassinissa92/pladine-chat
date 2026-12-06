@@ -5,13 +5,17 @@ import { useTheme } from '../../src/theme';
 
 export default function TabsLayout() {
   const c = useTheme();
+  // Navigation principale : conversations, contacts, groupes et profil.
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: c.primary,
         tabBarInactiveTintColor: c.muted,
-        tabBarStyle: { backgroundColor: c.surface, borderTopColor: c.border },
+        tabBarHideOnKeyboard: true,
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600', marginBottom: 2 },
+        tabBarIconStyle: { marginTop: 3 },
+        tabBarStyle: { backgroundColor: c.surface, borderTopColor: c.border, elevation: 8 },
         sceneStyle: { backgroundColor: c.bg },
       }}
     >

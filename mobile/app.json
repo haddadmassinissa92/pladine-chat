@@ -6,6 +6,7 @@
     "scheme": "pladichat",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/pladichat-icon.png",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
@@ -15,7 +16,16 @@
       }
     },
     "android": {
-      "package": "com.pladichat.mobile"
+      "package": "com.pladichat.mobile",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "updates": {
       "enabled": false,
@@ -31,11 +41,29 @@
         }
       ],
       [
+        "expo-audio",
+        {
+          "microphonePermission": "PladiChat utilise le microphone pour enregistrer des messages vocaux.",
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
+        }
+      ],
+      [
         "expo-notifications",
         {
-          "color": "#5146E5"
+          "color": "#4f46e5"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "20f0e045-da49-45fc-a8e6-6cac647536b6"
+      }
+    }
   }
 }

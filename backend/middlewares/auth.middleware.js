@@ -7,9 +7,11 @@ const User = require('../models/user.model');
 // Middleware de protection des routes exigeant une authentification préalable
 exports.protect = async (req, res, next) => {
   try {
-    const authorization = req.get('authorization');
-    const bearerToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
-    const token = bearerToken || req.cookies?.token;
+    // Le jeton vient de l'en-tête "Authorization: Bearer ..." (appli mobile) ou, à
+    // défaut, du cookie httpOnly (site web)
+    const authHeader = req.headers.authorization || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const token = bearerToken || req.cookies.token;
 
     // Bloc de sécurité : interruption si aucun jeton d'accès n'est présent
     if (!token) {
@@ -18,6 +20,12 @@ exports.protect = async (req, res, next) => {
 
     // Décodage et vérification de la validité du jeton à l'aide de la clé secrète du serveur
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+    // Le jeton de 2 minutes réservé au socket (voir getSocketToken) ne doit
+    // jamais ouvrir l'API : s'il fuite, il ne sert qu'à se connecter en temps réel
+    if (decoded.purpose) {
+      return res.status(401).json({ message: 'Non autorisé, token invalide.' });
+    }
 
     // Recherche de l'utilisateur associé à l'ID du jeton en excluant le mot de passe par sécurité
     const user = await User.findById(decoded.userId).select('-password');
@@ -28,8 +36,8 @@ exports.protect = async (req, res, next) => {
     }
 
     // Bloc de sécurité : le jeton a été émis avant un "Déconnexion de tous les
-    // appareils" (voir logoutAllDevices) — il est donc périmé même s'il n'a pas
-    // expiré, et la reconnexion est exigée
+    // appareils" ou un changement de mot de passe : il est périmé même s'il n'a
+    // pas expiré, et la reconnexion est exigée
     if (decoded.tokenVersion !== user.tokenVersion) {
       return res.status(401).json({ message: 'Session expirée, reconnecte-toi.' });
     }
@@ -40,9 +48,7 @@ exports.protect = async (req, res, next) => {
     // Autorisation de passage permettant d'exécuter la fonction ou la route suivante
     next();
   } catch (error) {
-    // Journalisation de l'erreur dans la console du serveur pour le débogage
-    // Et la renvoi d'un refus d'accès en cas de jeton expiré, altéré ou corrompu
-    console.error(error);
+    // Jeton expiré, altéré ou corrompu : refus d'accès (cas normal, pas une erreur serveur)
     res.status(401).json({ message: 'Non autorisé, token invalide.' });
   }
 };

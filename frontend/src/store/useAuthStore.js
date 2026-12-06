@@ -148,8 +148,26 @@ export const useAuthStore = create((set, get) => ({
     const { authUser, socket } = get();
     if (!authUser || socket?.connected) return;
 
+    // Le serveur exige un jeton : avant, il croyait n'importe quel "userId" envoyé
+    // par le navigateur, donc n'importe qui pouvait se faire passer pour un autre.
+    // Le jeton ne vaut que 2 minutes ; cette fonction en redemande un à chaque
+    // connexion et reconnexion (le cookie de session, lui, reste caché au JavaScript).
     const newSocket = io(SOCKET_URL, {
-      query: { userId: authUser._id },
+      auth: (callback) => {
+        axiosInstance
+          .get("/auth/socket-token")
+          .then((res) => callback({ token: res.data.token }))
+          .catch(() => callback({}));
+      },
+    });
+
+    // Socket.IO ne retente pas tout seul après un refus d'authentification :
+    // on réessaie après quelques secondes, sauf si la session est invalide
+    newSocket.on("connect_error", (error) => {
+      if (error?.message === "AUTH_INVALID") return;
+      setTimeout(() => {
+        if (get().socket === newSocket && !newSocket.connected) newSocket.connect();
+      }, 5000);
     });
 
     newSocket.connect();

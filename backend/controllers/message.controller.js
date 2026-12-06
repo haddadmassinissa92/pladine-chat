@@ -14,7 +14,9 @@ const logger = require("../logger");
 
 // Récupère l'historique des messages entre l'utilisateur connecté et un autre utilisateur
 const { getReceiverSocketId, io } = require("../socket");
-const { sendPushToUser } = require("../push.service");
+const { fetchHtmlSafely } = require("../utils/safeUrl");
+const { cleanMimeType } = require("../middlewares/multer.middleware");
+const { sendPushToUser, sendExpoPushToUser } = require("../push.service");
 
 // Nombre de messages chargés par page (premier chargement, puis à chaque remontée dans l'historique)
 const MESSAGES_PER_PAGE = 30;
@@ -26,6 +28,21 @@ const SEARCH_RESULTS_LIMIT = 200;
 // dans une expression régulière (évite qu'un utilisateur casse la recherche
 // ou fasse une injection avec des caractères comme . * + ? etc.)
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const emitToMessageParticipants = async (message, event, payload) => {
+  let participantIds;
+  if (message.group) {
+    const group = await Group.findById(message.group).select("members");
+    participantIds = group?.members || [];
+  } else {
+    participantIds = [message.sender, message.receiver].filter(Boolean);
+  }
+
+  for (const participantId of new Set(participantIds.map((id) => id.toString()))) {
+    const socketId = getReceiverSocketId(participantId);
+    if (socketId) io.to(socketId).emit(event, payload);
+  }
+};
 
 // Construit le filtre de base d'une conversation (groupe ou privée), en tenant
 // compte des règles de visibilité des messages en attente d'approbation.
@@ -66,6 +83,10 @@ exports.getMessages = async (req, res) => {
     const { id } = req.params;
     const { isGroup, before } = req.query;
     const myId = req.user._id;
+
+    if (before && Number.isNaN(new Date(before).getTime())) {
+      return res.status(400).json({ message: "Date invalide." });
+    }
 
     const baseFilter = await buildBaseFilter(id, isGroup, myId);
 
@@ -110,8 +131,12 @@ exports.getMessagesAroundDate = async (req, res) => {
       return res.status(400).json({ message: "Date manquante." });
     }
 
-    const baseFilter = await buildBaseFilter(id, isGroup, myId);
     const targetDate = new Date(date);
+    if (Number.isNaN(targetDate.getTime())) {
+      return res.status(400).json({ message: "Date invalide." });
+    }
+
+    const baseFilter = await buildBaseFilter(id, isGroup, myId);
     const half = Math.floor(MESSAGES_PER_PAGE / 2);
 
     const [beforeDesc, afterAsc] = await Promise.all([
@@ -278,10 +303,11 @@ const extractImageUrl = (ogImageField) => {
 // ci-dessous), et pour l'aperçu affiché en direct pendant la frappe, avant
 // même d'envoyer (voir exports.getLinkPreview plus bas)
 const scrapeLinkPreview = async (url) => {
-  // Délai généreux (20s) plutôt que le défaut : certains sites (ex. un
-  // backend hébergé sur Render en offre gratuite) peuvent être en veille
-  // et mettre du temps à répondre à la toute première requête ("cold start")
-  const { result } = await ogs({ url, timeout: 20000 });
+  // La page est téléchargée par utils/safeUrl.js, qui refuse les adresses
+  // internes (SSRF), limite les redirections, le délai et la taille ; on ne
+  // donne ensuite à open-graph-scraper que le HTML déjà récupéré
+  const { html } = await fetchHtmlSafely(url);
+  const { result } = await ogs({ html });
 
   const linkPreview = {
     url,
@@ -306,14 +332,7 @@ const fetchAndAttachLinkPreview = async (message, url) => {
 
     // On réutilise l'événement "messageEdited" existant côté frontend, qui
     // remplace déjà un message par son _id dans la liste affichée
-    if (message.group) {
-      io.emit("messageEdited", message);
-    } else {
-      const receiverSocketId = getReceiverSocketId(message.receiver.toString());
-      const senderSocketId = getReceiverSocketId(message.sender.toString());
-      if (receiverSocketId) io.to(receiverSocketId).emit("messageEdited", message);
-      if (senderSocketId) io.to(senderSocketId).emit("messageEdited", message);
-    }
+    await emitToMessageParticipants(message, "messageEdited", message);
   } catch (error) {
     // Un lien qui échoue (page indisponible, timeout...) n'est pas grave :
     // le message reste affiché normalement, juste sans aperçu
@@ -321,12 +340,46 @@ const fetchAndAttachLinkPreview = async (message, url) => {
   }
 };
 
+const OBJECT_ID_RE = /^[0-9a-fA-F]{24}$/;
+const isObjectId = (value) => typeof value === "string" && OBJECT_ID_RE.test(value);
+
+const MAX_TEXT_LENGTH = 5000;
+
+// Vrai si le message cité appartient bien à la conversation en cours (sinon on
+// pourrait citer, et donc lire, un message d'une conversation privée d'autrui)
+const isReplyInSameConversation = async (replyToId, { groupId, senderId, receiverId }) => {
+  const quoted = await Message.findById(replyToId).select("sender receiver group");
+  if (!quoted) return false;
+  if (groupId) return quoted.group?.toString() === groupId.toString();
+  const a = senderId.toString();
+  const b = receiverId.toString();
+  const s = quoted.sender.toString();
+  const r = quoted.receiver?.toString();
+  return !quoted.group && ((s === a && r === b) || (s === b && r === a));
+};
+
+// L'URL d'une image à transférer doit venir de NOTRE compte Cloudinary
+const isOwnCloudinaryUrl = (value) =>
+  typeof value === "string" &&
+  Boolean(process.env.CLOUDINARY_CLOUD_NAME) &&
+  value.startsWith(`https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`);
+
 // Envoie un nouveau message
 exports.sendMessage = async (req, res) => {
   try {
     const { text, replyTo, groupId, forwardedImage, forwardedAudio } = req.body;
     const { id: receiverId } = req.params;
     const senderId = req.user._id;
+
+    if (text !== undefined && (typeof text !== "string" || text.length > MAX_TEXT_LENGTH)) {
+      return res.status(400).json({ message: `Message trop long (${MAX_TEXT_LENGTH} caractères maximum).` });
+    }
+    if (groupId !== undefined && groupId !== null && !isObjectId(String(groupId))) {
+      return res.status(400).json({ message: "Groupe invalide." });
+    }
+    if (replyTo && !isObjectId(String(replyTo))) {
+      return res.status(400).json({ message: "Message cité invalide." });
+    }
 
     // Pour une conversation privée (pas un groupe), on vérifie qu'aucune des deux
     // personnes n'a bloqué l'autre avant d'autoriser l'envoi. On récupère aussi
@@ -339,7 +392,10 @@ exports.sendMessage = async (req, res) => {
         User.findById(senderId).select("blockedUsers"),
         User.findById(receiverId).select("blockedUsers mutedConversations doNotDisturb"),
       ]);
-      receiverMutedConversations = receiver?.mutedConversations || [];
+      if (!receiver) {
+        return res.status(404).json({ message: "Utilisateur introuvable." });
+      }
+      receiverMutedConversations = receiver.mutedConversations || [];
       receiverDoc = receiver;
 
       const senderBlockedReceiver = sender?.blockedUsers.some(
@@ -393,13 +449,26 @@ exports.sendMessage = async (req, res) => {
       }
     }
 
+    // Le message cité doit appartenir à la même conversation
+    if (replyTo) {
+      const sameConversation = await isReplyInSameConversation(replyTo, {
+        groupId,
+        senderId,
+        receiverId,
+      });
+      if (!sameConversation) {
+        return res.status(400).json({ message: "Message cité invalide." });
+      }
+    }
+
     let imageUrl = "";
     let audioUrl = "";
 
     if (req.file) {
-      const base64File = `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`;
+      const fileType = cleanMimeType(req.file.mimetype);
+      const base64File = `data:${fileType};base64,${req.file.buffer.toString("base64")}`;
 
-      if (req.file.mimetype.startsWith("audio/")) {
+      if (fileType.startsWith("audio/")) {
         const uploadResponse = await cloudinary.uploader.upload(base64File, {
           folder: "chat-app",
           resource_type: "video",
@@ -414,10 +483,10 @@ exports.sendMessage = async (req, res) => {
       // sur Cloudinary, pas besoin de re-télécharger le fichier, on réutilise
       // directement son URL (limité aux URLs de notre propre compte
       // Cloudinary, pour ne pas transformer ce champ en lien arbitraire)
-      if (forwardedImage?.startsWith("https://res.cloudinary.com/")) {
+      if (isOwnCloudinaryUrl(forwardedImage)) {
         imageUrl = forwardedImage;
       }
-      if (forwardedAudio?.startsWith("https://res.cloudinary.com/")) {
+      if (isOwnCloudinaryUrl(forwardedAudio)) {
         audioUrl = forwardedAudio;
       }
     }
@@ -500,6 +569,15 @@ exports.sendMessage = async (req, res) => {
               body: `${req.user.username} : ${text?.trim() || "📎 Pièce jointe"}`,
               icon: "/icon-192.png",
             });
+            sendExpoPushToUser(memberId, {
+              title: "PladiChat",
+              body: "Nouveau message.",
+              data: {
+                conversationId: group._id.toString(),
+                isGroup: true,
+                conversationTitle: group.name,
+              },
+            });
           }
         });
       }
@@ -518,6 +596,15 @@ exports.sendMessage = async (req, res) => {
           title: req.user.username,
           body: text?.trim() || "📎 Pièce jointe",
           icon: "/icon-192.png",
+        });
+        sendExpoPushToUser(receiverId, {
+          title: "PladiChat",
+          body: "Nouveau message.",
+          data: {
+            conversationId: senderId.toString(),
+            isGroup: false,
+            conversationTitle: req.user.username,
+          },
         });
       }
     }
@@ -544,6 +631,12 @@ exports.markMessagesAsRead = async (req, res) => {
     const myId = req.user._id;
 
     if (isGroup === "true") {
+      // Seul un membre du groupe peut marquer ses messages comme lus
+      const groupToRead = await Group.findById(id).select("members");
+      if (!groupToRead || !groupToRead.members.some((m) => m.toString() === myId.toString())) {
+        return res.status(403).json({ message: "Action non autorisée." });
+      }
+
       await Message.updateMany(
         {
           group: id,
@@ -599,10 +692,7 @@ exports.deleteMessage = async (req, res) => {
 
     await message.deleteOne();
 
-    const receiverSocketId = getReceiverSocketId(message.receiver.toString());
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("messageDeleted", { messageId: id });
-    }
+    await emitToMessageParticipants(message, "messageDeleted", { messageId: id });
 
     res.status(200).json({ message: "Message supprimé." });
   } catch (error) {
@@ -622,6 +712,17 @@ exports.deleteConversation = async (req, res) => {
     const { id } = req.params;
     const { isGroup } = req.query;
     const myId = req.user._id;
+
+    // Vider un groupe efface l'historique de TOUS ses membres : réservé au
+    // créateur et aux administrateurs (n'importe quel membre pouvait le faire)
+    if (isGroup === "true") {
+      const groupToClear = await Group.findById(id).select("createdBy admins");
+      const isOwner = groupToClear?.createdBy?.toString() === myId.toString();
+      const isAdmin = groupToClear?.admins?.some((a) => a.toString() === myId.toString());
+      if (!groupToClear || (!isOwner && !isAdmin)) {
+        return res.status(403).json({ message: "Seul un administrateur peut vider ce groupe." });
+      }
+    }
 
     const baseFilter = await buildBaseFilter(id, isGroup, myId);
     const result = await Message.deleteMany(baseFilter);
@@ -658,6 +759,11 @@ exports.editMessage = async (req, res) => {
   try {
     const { id } = req.params;
     const { text } = req.body;
+
+    if (typeof text !== "string" || !text.trim() || text.length > MAX_TEXT_LENGTH) {
+      return res.status(400).json({ message: "Texte invalide." });
+    }
+
     const message = await Message.findById(id);
 
     if (!message) {
@@ -673,10 +779,7 @@ exports.editMessage = async (req, res) => {
     message.edited = true;
     await message.save();
 
-    const receiverSocketId = getReceiverSocketId(message.receiver.toString());
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("messageEdited", message);
-    }
+    await emitToMessageParticipants(message, "messageEdited", message);
 
     res.status(200).json(message);
   } catch (error) {
@@ -692,9 +795,27 @@ exports.reactToMessage = async (req, res) => {
     const { emoji } = req.body;
     const myId = req.user._id;
 
+    if (typeof emoji !== "string" || !emoji || emoji.length > 16) {
+      return res.status(400).json({ message: "Emoji invalide." });
+    }
+
     const message = await Message.findById(id);
     if (!message) {
       return res.status(404).json({ message: "Message introuvable." });
+    }
+    if (message.group) {
+      const group = await Group.findById(message.group).select("members");
+      const isMember = group?.members.some(
+        (memberId) => memberId.toString() === myId.toString(),
+      );
+      if (!isMember) {
+        return res.status(403).json({ message: "Action non autorisée." });
+      }
+    } else if (
+      message.sender.toString() !== myId.toString() &&
+      message.receiver?.toString() !== myId.toString()
+    ) {
+      return res.status(403).json({ message: "Action non autorisée." });
     }
 
     const existingIndex = message.reactions.findIndex(
@@ -721,16 +842,7 @@ exports.reactToMessage = async (req, res) => {
       groupId: message.group || null,
     };
 
-    if (message.group) {
-      io.emit("messageReaction", payload);
-    } else {
-      const receiverSocketId = getReceiverSocketId(message.receiver.toString());
-      const senderSocketId = getReceiverSocketId(message.sender.toString());
-      if (receiverSocketId)
-        io.to(receiverSocketId).emit("messageReaction", payload);
-      if (senderSocketId)
-        io.to(senderSocketId).emit("messageReaction", payload);
-    }
+    await emitToMessageParticipants(message, "messageReaction", payload);
 
     res.status(200).json(message);
   } catch (error) {
@@ -749,8 +861,14 @@ exports.scheduleMessage = async (req, res) => {
     const { id: receiverId } = req.params;
     const senderId = req.user._id;
 
-    if (!text || !text.trim()) {
+    if (!text || typeof text !== "string" || !text.trim()) {
       return res.status(400).json({ message: "Le message ne peut pas être vide." });
+    }
+    if (text.length > MAX_TEXT_LENGTH) {
+      return res.status(400).json({ message: `Message trop long (${MAX_TEXT_LENGTH} caractères maximum).` });
+    }
+    if (groupId ? !isObjectId(String(groupId)) : !isObjectId(String(receiverId))) {
+      return res.status(400).json({ message: "Destinataire invalide." });
     }
     if (!scheduledFor) {
       return res.status(400).json({ message: "Date d'envoi manquante." });
@@ -758,6 +876,16 @@ exports.scheduleMessage = async (req, res) => {
     const scheduledDate = new Date(scheduledFor);
     if (Number.isNaN(scheduledDate.getTime()) || scheduledDate <= new Date()) {
       return res.status(400).json({ message: "La date doit être dans le futur." });
+    }
+
+    // Un an maximum à l'avance, et 50 messages programmés en attente au plus par
+    // utilisateur (sinon la base se remplit sans limite)
+    if (scheduledDate.getTime() - Date.now() > 365 * 24 * 60 * 60 * 1000) {
+      return res.status(400).json({ message: "La date est trop lointaine (un an maximum)." });
+    }
+    const pendingCount = await ScheduledMessage.countDocuments({ sender: senderId });
+    if (pendingCount >= 50) {
+      return res.status(400).json({ message: "Trop de messages programmés en attente (50 maximum)." });
     }
 
     const scheduled = await ScheduledMessage.create({

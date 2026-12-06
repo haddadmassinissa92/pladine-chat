@@ -1,338 +1,512 @@
+// socket.js
+//
+// Couche temps réel (Socket.IO). Règles de sécurité appliquées ici :
+//   1. Toute connexion doit présenter un jeton valide (voir getSocketToken dans
+//      auth.controller.js pour le web, jeton de session pour le mobile).
+//   2. L'identité de l'utilisateur vient UNIQUEMENT du jeton (socket.data), jamais
+//      d'un champ envoyé par le client (from, senderId, userId...).
+//   3. Chaque événement est validé (types, identifiants, taille) et limité en débit.
+//   4. Les appels et les actions de groupe ne sont relayés qu'entre personnes qui
+//      ont bien un lien (appel en cours, membre du groupe, même salle d'appel).
+//   5. Une erreur dans un événement n'arrête jamais le serveur.
+
 const { Server } = require("socket.io");
 const http = require("http");
 const express = require("express");
 const jwt = require("jsonwebtoken");
 const logger = require("./logger");
 const User = require("./models/user.model");
+const Group = require("./models/group.model");
+const { getAllowedOrigins } = require("./config/origins");
 
 const app = express();
 const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-    origin: process.env.CLIENT_URL || "http://localhost:3000",
+    origin: getAllowedOrigins(),
     credentials: true,
   },
-  pingInterval: 25000,
-  pingTimeout: 60000,
+  // Les messages de signalisation (offres WebRTC...) sont petits : on plafonne
+  maxHttpBufferSize: 1e5,
 });
 
-// Garde en mémoire qui est connecté : { userId: socketId }
-const userSocketMap = {};
+// ---------------------------------------------------------------------------
+// Utilitaires de validation
+// ---------------------------------------------------------------------------
 
-// Garde en mémoire qui est actuellement dans chaque salle d'appel de groupe :
-// { groupId: { userId: { socketId, userId, username, avatar } } }
+const OBJECT_ID_RE = /^[0-9a-fA-F]{24}$/;
+const isId = (value) => typeof value === "string" && OBJECT_ID_RE.test(value);
+
+const MAX_SIGNAL_CHARS = 60000;
+const isSignalPayload = (value) => {
+  if (!value || typeof value !== "object") return false;
+  try {
+    return JSON.stringify(value).length <= MAX_SIGNAL_CHARS;
+  } catch {
+    return false;
+  }
+};
+
+const userRoom = (userId) => `user:${userId}`;
+
+// Petit compteur de débit : renvoie false quand la limite est dépassée
+const makeLimiter = (max, windowMs) => {
+  let count = 0;
+  let windowStart = Date.now();
+  return () => {
+    const now = Date.now();
+    if (now - windowStart > windowMs) {
+      windowStart = now;
+      count = 0;
+    }
+    count += 1;
+    return count <= max;
+  };
+};
+
+// ---------------------------------------------------------------------------
+// Présence en ligne
+// ---------------------------------------------------------------------------
+
+// userId -> ensemble des sockets ouverts (un utilisateur peut avoir plusieurs
+// appareils ou onglets en même temps)
+const userSockets = new Map();
+
+// Renvoie la "salle" de l'utilisateur si au moins un de ses appareils est
+// connecté (io.to(salle) atteint alors tous ses appareils), sinon undefined.
+// Les contrôleurs s'en servent comme avant : io.to(getReceiverSocketId(id)).
+function getReceiverSocketId(userId) {
+  return userSockets.has(String(userId)) ? userRoom(userId) : undefined;
+}
+
+function getOnlineUserIds() {
+  return [...userSockets.keys()];
+}
+
+// Personnes en ligne que `viewerId` a le droit de voir (celles qui se sont
+// masquées à son égard sont retirées). Sert aussi à la route GET /users/online.
+async function getVisibleOnlineUserIds(viewerId) {
+  const viewer = String(viewerId);
+  const onlineIds = getOnlineUserIds();
+  if (onlineIds.length === 0) return [];
+
+  const users = await User.find({ _id: { $in: onlineIds } }).select("hiddenFromOnlineStatus");
+  const hiddenFrom = new Map(
+    users.map((u) => [u._id.toString(), new Set(u.hiddenFromOnlineStatus.map(String))]),
+  );
+
+  return onlineIds.filter((otherId) => otherId === viewer || !hiddenFrom.get(otherId)?.has(viewer));
+}
+
+// Envoie à chaque utilisateur la liste des personnes en ligne visibles pour lui.
+// Les appels rapprochés sont regroupés (un seul calcul toutes les 200 ms) pour
+// ne pas surcharger la base.
+let broadcastTimer = null;
+
+async function computeAndBroadcastOnlineUsers() {
+  const onlineIds = getOnlineUserIds();
+  if (onlineIds.length === 0) return;
+
+  const users = await User.find({ _id: { $in: onlineIds } }).select("hiddenFromOnlineStatus");
+  const hiddenFrom = new Map(
+    users.map((u) => [u._id.toString(), new Set(u.hiddenFromOnlineStatus.map(String))]),
+  );
+
+  onlineIds.forEach((viewerId) => {
+    const visible = onlineIds.filter(
+      (otherId) => otherId === viewerId || !hiddenFrom.get(otherId)?.has(viewerId),
+    );
+    io.to(userRoom(viewerId)).emit("getOnlineUsers", visible);
+  });
+}
+
+function broadcastOnlineUsers() {
+  if (!broadcastTimer) {
+    broadcastTimer = setTimeout(() => {
+      broadcastTimer = null;
+      computeAndBroadcastOnlineUsers().catch((err) =>
+        logger.error({ err }, "Erreur lors de la diffusion des utilisateurs en ligne"),
+      );
+    }, 200);
+  }
+  return Promise.resolve();
+}
+
+// ---------------------------------------------------------------------------
+// Aides : blocage, appartenance aux groupes
+// ---------------------------------------------------------------------------
+
+// true si l'un des deux a bloqué l'autre ; null si l'un des utilisateurs n'existe pas
+async function isBlockedBetween(userA, userB) {
+  const [a, b] = await Promise.all([
+    User.findById(userA).select("blockedUsers"),
+    User.findById(userB).select("blockedUsers"),
+  ]);
+  if (!a || !b) return null;
+  return (
+    a.blockedUsers.some((id) => id.toString() === userB) ||
+    b.blockedUsers.some((id) => id.toString() === userA)
+  );
+}
+
+// Membres d'un groupe, avec un cache de 15 secondes : les indicateurs de frappe
+// sont très fréquents et ne doivent pas interroger la base à chaque fois
+const groupCache = new Map();
+const GROUP_CACHE_MS = 15000;
+
+async function getGroupMemberIds(groupId) {
+  const cached = groupCache.get(groupId);
+  if (cached && cached.expires > Date.now()) return cached.members;
+
+  const group = await Group.findById(groupId).select("members");
+  const members = group ? group.members.map(String) : [];
+  groupCache.set(groupId, { members, expires: Date.now() + GROUP_CACHE_MS });
+
+  if (groupCache.size > 500) {
+    const now = Date.now();
+    for (const [key, value] of groupCache) {
+      if (value.expires < now) groupCache.delete(key);
+    }
+  }
+  return members;
+}
+
+// ---------------------------------------------------------------------------
+// Appels : qui est en communication avec qui
+// ---------------------------------------------------------------------------
+
+const CALL_LINK_MS = 2 * 60 * 60 * 1000;
+const callPeers = new Map(); // userId -> Map(peerId -> date d'expiration)
+
+function linkCallPeers(a, b) {
+  [
+    [a, b],
+    [b, a],
+  ].forEach(([from, to]) => {
+    if (!callPeers.has(from)) callPeers.set(from, new Map());
+    callPeers.get(from).set(to, Date.now() + CALL_LINK_MS);
+  });
+}
+
+function unlinkCallPeers(a, b) {
+  callPeers.get(a)?.delete(b);
+  callPeers.get(b)?.delete(a);
+}
+
+function areCallPeers(a, b) {
+  const expires = callPeers.get(a)?.get(b);
+  return Boolean(expires && expires > Date.now());
+}
+
+// groupId -> { userId -> { socketId, userId, username, avatar } }
 const groupCallRooms = {};
 
-function getReceiverSocketId(userId) {
-  return userSocketMap[userId];
+function findSharedCallRoom(userA, userB) {
+  return Object.keys(groupCallRooms).find(
+    (groupId) => groupCallRooms[groupId][userA] && groupCallRooms[groupId][userB],
+  );
 }
+
+// ---------------------------------------------------------------------------
+// Authentification de chaque connexion
+// ---------------------------------------------------------------------------
 
 io.use(async (socket, next) => {
-  const token = socket.handshake.auth?.token;
-  if (!token) return next();
-
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.userId).select("tokenVersion");
-    const requestedUserId = socket.handshake.query.userId?.toString();
+    const token = socket.handshake.auth?.token;
+    if (!token || typeof token !== "string") return next(new Error("AUTH_REQUIRED"));
 
-    if (
-      !user ||
-      decoded.tokenVersion !== user.tokenVersion ||
-      (requestedUserId && requestedUserId !== user._id.toString())
-    ) {
-      return next(new Error("Unauthorized"));
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(decoded.userId).select("username avatar tokenVersion");
+
+    // Compte supprimé, ou session révoquée (déconnexion de tous les appareils,
+    // changement de mot de passe) : connexion refusée
+    if (!user || decoded.tokenVersion !== user.tokenVersion) {
+      return next(new Error("AUTH_INVALID"));
     }
 
-    socket.data.authenticatedUserId = user._id.toString();
-    next();
+    socket.data.userId = user._id.toString();
+    socket.data.username = user.username;
+    socket.data.avatar = user.avatar || "";
+    return next();
   } catch {
-    next(new Error("Unauthorized"));
+    return next(new Error("AUTH_INVALID"));
   }
 });
 
-// Diffuse la liste des utilisateurs en ligne, mais de façon personnalisée
-// pour chaque destinataire : quelqu'un qui a caché son statut à telle
-// personne apparaît "hors ligne" uniquement pour elle, pas pour les autres
-async function broadcastOnlineUsers() {
-  const onlineUserIds = Object.keys(userSocketMap);
-  if (onlineUserIds.length === 0) return;
-
-  const users = await User.find({ _id: { $in: onlineUserIds } }).select(
-    "hiddenFromOnlineStatus",
-  );
-  const hiddenFromMap = new Map(
-    users.map((u) => [
-      u._id.toString(),
-      (u.hiddenFromOnlineStatus || []).map((id) => id.toString()),
-    ]),
-  );
-
-  for (const [viewerId, socketId] of Object.entries(userSocketMap)) {
-    const visibleOnlineIds = onlineUserIds.filter((id) => {
-      if (id === viewerId) return true; // on se voit toujours soi-même en ligne
-      const hiddenFrom = hiddenFromMap.get(id) || [];
-      return !hiddenFrom.includes(viewerId);
-    });
-    io.to(socketId).emit("getOnlineUsers", visibleOnlineIds);
-  }
-}
+// ---------------------------------------------------------------------------
+// Événements
+// ---------------------------------------------------------------------------
 
 io.on("connection", (socket) => {
-  logger.info({ socketId: socket.id }, "Connexion socket établie");
+  const me = socket.data.userId;
 
-  const userId =
-    socket.data.authenticatedUserId || socket.handshake.query.userId?.toString();
-  if (userId) {
-    userSocketMap[userId] = socket.id;
-  }
-
-  // Informe chacun de la liste des utilisateurs en ligne, personnalisée
-  // selon qui a caché son statut à qui
+  socket.join(userRoom(me));
+  if (!userSockets.has(me)) userSockets.set(me, new Set());
+  userSockets.get(me).add(socket.id);
   broadcastOnlineUsers();
 
-  // Indicateur "en train d'écrire..."
-  socket.on("typing", ({ receiverId, senderId }) => {
-    const receiverSocketId = getReceiverSocketId(receiverId);
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("userTyping", { senderId });
-    }
-  });
+  // Limites de débit par connexion : au-delà de la première, on ignore ;
+  // au-delà de la seconde (abus manifeste), on déconnecte
+  const softLimit = makeLimiter(120, 10000);
+  const hardLimit = makeLimiter(600, 10000);
 
-  socket.on("stopTyping", ({ receiverId, senderId }) => {
-    const receiverSocketId = getReceiverSocketId(receiverId);
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("userStopTyping", { senderId });
-    }
-  });
-
-  // Même principe pour un groupe : le client fournit directement la liste
-  // des membres (déjà chargée côté frontend), pour éviter une requête en
-  // base de données à chaque frappe de touche
-  socket.on("groupTyping", ({ groupId, senderId, senderName, memberIds }) => {
-    (memberIds || []).forEach((memberId) => {
-      if (memberId === senderId) return;
-      const memberSocketId = getReceiverSocketId(memberId);
-      if (memberSocketId) {
-        io.to(memberSocketId).emit("groupUserTyping", { groupId, senderId, senderName });
+  // Enveloppe commune : limite de débit, charge utile valide, et aucune
+  // exception ne remonte jusqu'au serveur
+  const on = (event, handler) => {
+    socket.on(event, async (payload) => {
+      try {
+        const withinSoft = softLimit();
+        if (!hardLimit()) {
+          socket.disconnect(true);
+          return;
+        }
+        if (!withinSoft) return;
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
+        await handler(payload);
+      } catch (err) {
+        logger.warn({ err, event }, "Erreur dans un événement socket");
       }
     });
+  };
+
+  // --- Indicateurs de frappe ---
+
+  on("typing", ({ receiverId }) => {
+    if (!isId(receiverId)) return;
+    io.to(userRoom(receiverId)).emit("userTyping", { senderId: me });
   });
 
-  socket.on("groupStopTyping", ({ groupId, senderId, memberIds }) => {
-    (memberIds || []).forEach((memberId) => {
-      if (memberId === senderId) return;
-      const memberSocketId = getReceiverSocketId(memberId);
-      if (memberSocketId) {
-        io.to(memberSocketId).emit("groupUserStopTyping", { groupId, senderId });
-      }
-    });
+  on("stopTyping", ({ receiverId }) => {
+    if (!isId(receiverId)) return;
+    io.to(userRoom(receiverId)).emit("userStopTyping", { senderId: me });
   });
 
-  // --- Signalisation WebRTC pour les appels audio/vidéo 1-à-1 ---
-  // Le serveur ne fait que relayer les messages entre les deux participants ;
-  // toute la logique d'appel (flux média, connexion peer-to-peer) se passe
-  // directement entre les deux navigateurs une fois la connexion établie.
-
-  // L'appelant initie l'appel : on relaie son offre au destinataire, ou on
-  // prévient immédiatement l'appelant si le destinataire n'est pas en ligne
-  socket.on("callUser", ({ to, from, offer, callType, callerName, callerAvatar }) => {
-    const receiverSocketId = getReceiverSocketId(to);
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("incomingCall", {
-        from,
-        offer,
-        callType,
-        callerName,
-        callerAvatar,
-      });
-    } else {
-      io.to(socket.id).emit("callUnavailable", { to });
-    }
-  });
-
-  // Le destinataire accepte l'appel : on relaie sa réponse à l'appelant
-  socket.on("answerCall", ({ to, answer }) => {
-    const callerSocketId = getReceiverSocketId(to);
-    if (callerSocketId) {
-      io.to(callerSocketId).emit("callAccepted", { answer });
-    }
-  });
-
-  // Échange des "candidats" réseau nécessaires à l'établissement de la
-  // connexion directe entre les deux navigateurs (protocole ICE)
-  socket.on("iceCandidate", ({ to, candidate }) => {
-    const targetSocketId = getReceiverSocketId(to);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("iceCandidate", { candidate });
-    }
-  });
-
-  // Le destinataire refuse l'appel
-  socket.on("rejectCall", ({ to }) => {
-    const callerSocketId = getReceiverSocketId(to);
-    if (callerSocketId) {
-      io.to(callerSocketId).emit("callRejected");
-    }
-  });
-
-  // Signale explicitement à l'autre participant qu'on a coupé/réactivé sa
-  // caméra, pour qu'il affiche notre avatar plutôt qu'un écran noir sans
-  // explication pendant que notre caméra est coupée
-  socket.on("cameraToggled", ({ to, isCameraOff }) => {
-    const targetSocketId = getReceiverSocketId(to);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("cameraToggled", { isCameraOff });
-    }
-  });
-
-  // Même principe pour un appel de groupe : diffusé à tous les autres
-  // participants du salon, pas juste un seul destinataire
-  socket.on("groupCameraToggled", ({ groupId, userId, isCameraOff }) => {
-    if (!groupCallRooms[groupId]) return;
-    Object.values(groupCallRooms[groupId]).forEach((p) => {
-      if (p.userId !== userId) {
-        io.to(p.socketId).emit("groupCameraToggled", { userId, isCameraOff });
-      }
-    });
-  });
-
-  // L'un des deux participants raccroche, à n'importe quel moment de l'appel
-  socket.on("endCall", ({ to }) => {
-    const targetSocketId = getReceiverSocketId(to);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("callEnded");
-    }
-  });
-
-  // Un appel privé à 2 se transforme en appel de groupe : on prévient
-  // l'autre participant pour qu'il rejoigne lui aussi la nouvelle "salle"
-  socket.on("callUpgradedToGroup", ({ to, groupId, groupName }) => {
-    const targetSocketId = getReceiverSocketId(to);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("callUpgradedToGroup", { groupId, groupName });
-    }
-  });
-
-  // --- Signalisation WebRTC pour les appels de groupe (topologie "mesh") ---
-  // Chaque participant se connecte directement à chaque autre participant.
-  // Le serveur garde en mémoire qui est actuellement "dans la salle" de
-  // chaque appel de groupe : { groupId: { userId: socketId } }
-
-  // L'initiateur prévient les membres du groupe (hors lui-même) qu'un appel démarre
-  socket.on("startGroupCall", ({ groupId, targetUserIds, callType, callerName, callerAvatar, callerId }) => {
-    targetUserIds.forEach((userId) => {
-      const targetSocketId = getReceiverSocketId(userId);
-      if (targetSocketId) {
-        io.to(targetSocketId).emit("incomingGroupCall", {
+  const relayGroupTyping = async (groupId, event) => {
+    if (!isId(groupId)) return;
+    const members = await getGroupMemberIds(groupId);
+    if (!members.includes(me)) return;
+    members
+      .filter((memberId) => memberId !== me)
+      .forEach((memberId) => {
+        io.to(userRoom(memberId)).emit(event, {
           groupId,
-          callType,
-          callerName,
-          callerAvatar,
-          callerId,
+          senderId: me,
+          senderName: socket.data.username,
         });
-      }
-    });
-  });
-
-  // Un participant rejoint effectivement la salle d'appel (à l'initiation ou
-  // en acceptant) : on l'ajoute à la liste, et on lui renvoie qui s'y trouve déjà
-  socket.on("joinGroupCall", ({ groupId, userId, username, avatar }) => {
-    if (!groupCallRooms[groupId]) groupCallRooms[groupId] = {};
-
-    // Liste des participants déjà présents, AVANT d'ajouter le nouvel arrivant
-    const existingParticipants = Object.values(groupCallRooms[groupId]).map(
-      (p) => ({ userId: p.userId, username: p.username, avatar: p.avatar }),
-    );
-
-    groupCallRooms[groupId][userId] = { socketId: socket.id, userId, username, avatar };
-
-    // On renvoie au nouvel arrivant la liste de ceux déjà présents, pour
-    // qu'il initie une connexion directe vers chacun d'eux
-    io.to(socket.id).emit("groupCallParticipants", { groupId, participants: existingParticipants });
-
-    // On prévient les participants déjà présents qu'quelqu'un vient de rejoindre
-    existingParticipants.forEach((p) => {
-      const existingSocketId = getReceiverSocketId(p.userId);
-      if (existingSocketId) {
-        io.to(existingSocketId).emit("userJoinedGroupCall", { groupId, userId, username, avatar });
-      }
-    });
-  });
-
-  // Le nouvel arrivant envoie une offre à un participant déjà présent
-  socket.on("groupCallOffer", ({ to, from, offer, groupId, fromUsername, fromAvatar }) => {
-    const targetSocketId = getReceiverSocketId(to);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("incomingGroupCallOffer", {
-        from,
-        offer,
-        groupId,
-        fromUsername,
-        fromAvatar,
       });
+  };
+
+  on("groupTyping", ({ groupId }) => relayGroupTyping(groupId, "groupUserTyping"));
+  on("groupStopTyping", ({ groupId }) => relayGroupTyping(groupId, "groupUserStopTyping"));
+
+  // --- Appels privés (WebRTC) ---
+
+  on("callUser", async ({ to, offer, callType }) => {
+    if (!isId(to) || to === me || !isSignalPayload(offer)) return;
+    if (!["audio", "video"].includes(callType)) return;
+
+    const blocked = await isBlockedBetween(me, to);
+    if (blocked === null || blocked || !getReceiverSocketId(to)) {
+      // Même réponse qu'il soit bloqué, hors ligne ou inexistant
+      socket.emit("callUnavailable", { to });
+      return;
     }
+
+    linkCallPeers(me, to);
+    io.to(userRoom(to)).emit("incomingCall", {
+      from: me,
+      offer,
+      callType,
+      callerName: socket.data.username,
+      callerAvatar: socket.data.avatar,
+    });
   });
 
-  // Le participant déjà présent répond à l'offre du nouvel arrivant
-  socket.on("groupCallAnswer", ({ to, from, answer }) => {
-    const targetSocketId = getReceiverSocketId(to);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("groupCallAnswerReceived", { from, answer });
-    }
+  on("answerCall", ({ to, answer }) => {
+    if (!isId(to) || !areCallPeers(me, to) || !isSignalPayload(answer)) return;
+    io.to(userRoom(to)).emit("callAccepted", { answer });
   });
 
-  // Échange des candidats ICE entre deux participants précis d'un appel de groupe
-  socket.on("groupIceCandidate", ({ to, from, candidate }) => {
-    const targetSocketId = getReceiverSocketId(to);
-    if (targetSocketId) {
-      io.to(targetSocketId).emit("groupIceCandidate", { from, candidate });
-    }
+  on("iceCandidate", ({ to, candidate }) => {
+    if (!isId(to) || !areCallPeers(me, to) || !isSignalPayload(candidate)) return;
+    io.to(userRoom(to)).emit("iceCandidate", { candidate });
   });
 
-  // Un participant quitte la salle d'appel : on le retire et on prévient les autres
-  socket.on("leaveGroupCall", ({ groupId, userId }) => {
-    if (groupCallRooms[groupId]) {
-      delete groupCallRooms[groupId][userId];
-      if (Object.keys(groupCallRooms[groupId]).length === 0) {
-        delete groupCallRooms[groupId];
-      } else {
-        Object.values(groupCallRooms[groupId]).forEach((p) => {
-          const socketId = getReceiverSocketId(p.userId);
-          if (socketId) io.to(socketId).emit("userLeftGroupCall", { groupId, userId });
+  on("rejectCall", ({ to }) => {
+    if (!isId(to) || !areCallPeers(me, to)) return;
+    io.to(userRoom(to)).emit("callRejected");
+    unlinkCallPeers(me, to);
+  });
+
+  on("cameraToggled", ({ to, isCameraOff }) => {
+    if (!isId(to) || !areCallPeers(me, to)) return;
+    io.to(userRoom(to)).emit("cameraToggled", { isCameraOff: Boolean(isCameraOff) });
+  });
+
+  on("endCall", ({ to }) => {
+    if (!isId(to) || !areCallPeers(me, to)) return;
+    io.to(userRoom(to)).emit("callEnded");
+    unlinkCallPeers(me, to);
+  });
+
+  on("callUpgradedToGroup", async ({ to, groupId, groupName }) => {
+    if (!isId(to) || !isId(groupId) || !areCallPeers(me, to)) return;
+    const members = await getGroupMemberIds(groupId);
+    if (!members.includes(me) || !members.includes(to)) return;
+    io.to(userRoom(to)).emit("callUpgradedToGroup", {
+      groupId,
+      groupName: typeof groupName === "string" ? groupName.slice(0, 100) : "",
+    });
+  });
+
+  // --- Appels de groupe ---
+
+  on("startGroupCall", async ({ groupId, targetUserIds, callType }) => {
+    if (!isId(groupId) || !["audio", "video"].includes(callType)) return;
+    const members = await getGroupMemberIds(groupId);
+    if (!members.includes(me)) return;
+
+    // On ne sonne que chez les vrais membres du groupe, jamais chez n'importe qui
+    const requested = Array.isArray(targetUserIds) ? targetUserIds.filter(isId) : members;
+    const targets = [...new Set(requested)]
+      .filter((id) => id !== me && members.includes(id))
+      .slice(0, 50);
+
+    targets.forEach((id) => {
+      io.to(userRoom(id)).emit("incomingGroupCall", {
+        groupId,
+        callType,
+        callerName: socket.data.username,
+        callerAvatar: socket.data.avatar,
+        callerId: me,
+      });
+    });
+  });
+
+  on("joinGroupCall", async ({ groupId }) => {
+    if (!isId(groupId)) return;
+    const members = await getGroupMemberIds(groupId);
+    if (!members.includes(me)) return;
+
+    if (!groupCallRooms[groupId]) groupCallRooms[groupId] = {};
+    const room = groupCallRooms[groupId];
+
+    const existing = Object.values(room).filter((p) => p.userId !== me);
+    socket.emit("groupCallParticipants", {
+      groupId,
+      participants: existing.map(({ userId, username, avatar }) => ({ userId, username, avatar })),
+    });
+
+    room[me] = {
+      socketId: socket.id,
+      userId: me,
+      username: socket.data.username,
+      avatar: socket.data.avatar,
+    };
+
+    existing.forEach((p) => {
+      io.to(p.socketId).emit("userJoinedGroupCall", {
+        groupId,
+        userId: me,
+        username: socket.data.username,
+        avatar: socket.data.avatar,
+      });
+    });
+  });
+
+  on("groupCallOffer", ({ to, offer, groupId }) => {
+    if (!isId(to) || !isId(groupId) || !isSignalPayload(offer)) return;
+    const room = groupCallRooms[groupId];
+    if (!room || !room[me] || !room[to]) return;
+    io.to(room[to].socketId).emit("incomingGroupCallOffer", {
+      from: me,
+      offer,
+      groupId,
+      fromUsername: socket.data.username,
+      fromAvatar: socket.data.avatar,
+    });
+  });
+
+  on("groupCallAnswer", ({ to, answer }) => {
+    if (!isId(to) || !isSignalPayload(answer)) return;
+    const groupId = findSharedCallRoom(me, to);
+    if (!groupId) return;
+    io.to(groupCallRooms[groupId][to].socketId).emit("groupCallAnswerReceived", { from: me, answer });
+  });
+
+  on("groupIceCandidate", ({ to, candidate }) => {
+    if (!isId(to) || !isSignalPayload(candidate)) return;
+    const groupId = findSharedCallRoom(me, to);
+    if (!groupId) return;
+    io.to(groupCallRooms[groupId][to].socketId).emit("groupIceCandidate", { from: me, candidate });
+  });
+
+  on("groupCameraToggled", ({ groupId, isCameraOff }) => {
+    if (!isId(groupId)) return;
+    const room = groupCallRooms[groupId];
+    if (!room || !room[me]) return;
+    Object.values(room)
+      .filter((p) => p.userId !== me)
+      .forEach((p) => {
+        io.to(p.socketId).emit("groupCameraToggled", {
+          groupId,
+          userId: me,
+          isCameraOff: Boolean(isCameraOff),
         });
-      }
-    }
+      });
   });
+
+  // Retire l'utilisateur de la salle d'appel et prévient les autres participants
+  const leaveCallRoom = (groupId) => {
+    const room = groupCallRooms[groupId];
+    if (!room || !room[me] || room[me].socketId !== socket.id) return;
+    delete room[me];
+    Object.values(room).forEach((p) => {
+      io.to(p.socketId).emit("userLeftGroupCall", { groupId, userId: me });
+    });
+    if (Object.keys(room).length === 0) delete groupCallRooms[groupId];
+  };
+
+  on("leaveGroupCall", ({ groupId }) => {
+    if (!isId(groupId)) return;
+    leaveCallRoom(groupId);
+  });
+
+  // --- Déconnexion ---
 
   socket.on("disconnect", () => {
-    logger.info({ socketId: socket.id }, "Connexion socket fermée");
-    if (userSocketMap[userId] === socket.id) {
-      delete userSocketMap[userId];
-      broadcastOnlineUsers();
-    }
+    try {
+      Object.keys(groupCallRooms).forEach(leaveCallRoom);
 
-    // Retire cet utilisateur de toute salle d'appel de groupe où il se
-    // trouvait, et prévient les autres participants restants
-    Object.keys(groupCallRooms).forEach((groupId) => {
-      if (groupCallRooms[groupId][userId]) {
-        delete groupCallRooms[groupId][userId];
-        if (Object.keys(groupCallRooms[groupId]).length === 0) {
-          delete groupCallRooms[groupId];
-        } else {
-          Object.values(groupCallRooms[groupId]).forEach((p) => {
-            io.to(p.socketId).emit("userLeftGroupCall", { groupId, userId });
+      const sockets = userSockets.get(me);
+      if (sockets) {
+        sockets.delete(socket.id);
+        if (sockets.size === 0) {
+          userSockets.delete(me);
+
+          // Dernier appareil déconnecté : on termine ses appels privés en cours
+          callPeers.get(me)?.forEach((expires, peerId) => {
+            if (expires > Date.now()) io.to(userRoom(peerId)).emit("callEnded");
+            callPeers.get(peerId)?.delete(me);
           });
+          callPeers.delete(me);
         }
       }
-    });
+      broadcastOnlineUsers();
+    } catch (err) {
+      logger.warn({ err }, "Erreur lors de la déconnexion d'un socket");
+    }
   });
 });
 
-//
-function getOnlineUserIds() {
-  return Object.keys(userSocketMap);
-}
-
-module.exports = { app, server, io, getReceiverSocketId, getOnlineUserIds, broadcastOnlineUsers };
+module.exports = {
+  app,
+  server,
+  io,
+  getReceiverSocketId,
+  getOnlineUserIds,
+  getVisibleOnlineUserIds,
+  broadcastOnlineUsers,
+};

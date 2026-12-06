@@ -132,10 +132,12 @@ const userSchema = new mongoose.Schema(
       default: false,
     },
     verificationToken: {
+      select: false, // jamais renvoyé par défaut : évite toute fuite de ce champ
       type: String,
       default: null,
     },
     verificationTokenExpires: {
+      select: false, // jamais renvoyé par défaut : évite toute fuite de ce champ
       type: Date,
       default: null,
     },
@@ -143,10 +145,12 @@ const userSchema = new mongoose.Schema(
     // Réinitialisation de mot de passe (lien envoyé par email, valable
     // une heure)
     resetPasswordToken: {
+      select: false, // jamais renvoyé par défaut : évite toute fuite de ce champ
       type: String,
       default: null,
     },
     resetPasswordExpires: {
+      select: false, // jamais renvoyé par défaut : évite toute fuite de ce champ
       type: Date,
       default: null,
     },

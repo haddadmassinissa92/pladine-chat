@@ -15,7 +15,7 @@ const logger = require("./logger");
 
 const CHECK_INTERVAL_MS = 20 * 1000; // vérifie toutes les 20 secondes
 
-async function deliverScheduledMessage(scheduled, { getReceiverSocketId, io, sendPushToUser }) {
+async function deliverScheduledMessage(scheduled, { getReceiverSocketId, io, sendPushToUser, sendExpoPushToUser }) {
   // Conversation privée : si l'un des deux a bloqué l'autre entre-temps
   // (depuis la programmation), le message est silencieusement abandonné
   // plutôt qu'envoyé quand même
@@ -60,6 +60,15 @@ async function deliverScheduledMessage(scheduled, { getReceiverSocketId, io, sen
           body: `${senderUsername} : ${scheduled.text}`,
           icon: "/icon-192.png",
         });
+         sendExpoPushToUser(memberId, {
+           title: "PladiChat",
+           body: "Nouveau message.",
+           data: {
+             conversationId: group._id.toString(),
+             isGroup: true,
+             conversationTitle: group.name,
+           },
+         });
       }
     });
   } else {
@@ -97,17 +106,26 @@ async function deliverScheduledMessage(scheduled, { getReceiverSocketId, io, sen
         body: scheduled.text,
         icon: "/icon-192.png",
       });
+      sendExpoPushToUser(scheduled.receiver, {
+        title: "PladiChat",
+        body: "Nouveau message.",
+        data: {
+          conversationId: scheduled.sender.toString(),
+          isGroup: false,
+          conversationTitle: sender.username,
+        },
+      });
     }
   }
 }
 
-function startScheduledMessageDispatcher({ getReceiverSocketId, io, sendPushToUser }) {
+function startScheduledMessageDispatcher({ getReceiverSocketId, io, sendPushToUser, sendExpoPushToUser }) {
   setInterval(async () => {
     try {
       const due = await ScheduledMessage.find({ scheduledFor: { $lte: new Date() } });
       for (const scheduled of due) {
         try {
-          await deliverScheduledMessage(scheduled, { getReceiverSocketId, io, sendPushToUser });
+          await deliverScheduledMessage(scheduled, { getReceiverSocketId, io, sendPushToUser, sendExpoPushToUser });
         } catch (error) {
           logger.error({ err: error }, "Erreur lors de la diffusion d'un message programmé");
         } finally {

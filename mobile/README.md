@@ -36,11 +36,35 @@ npx eas-cli@latest build --platform android --profile preview
 
 Le profil `preview` est configuré pour produire une APK. L'URL d'API utilisée au build est `EXPO_PUBLIC_API_URL` si elle est définie, sinon l'URL de démonstration indiquée dans `src/api/client.js`.
 
+## Tester les notifications push natives
+
+Les notifications push à distance ne fonctionnent pas dans Expo Go. Il faut créer et installer un build de développement, puis configurer les identifiants FCM v1 Android dans le projet EAS.
+
+1. Déployer aussi le dossier `backend` modifié : l'application enregistre son jeton via les routes `/api/users/push-subscribe-native` et `/api/users/push-unsubscribe-native`.
+2. Se connecter à Expo et configurer les identifiants Android FCM v1 dans les identifiants EAS du projet.
+3. Créer le build de développement Android :
+
+   ```powershell
+   npx eas-cli@latest login
+   npx eas-cli@latest build --platform android --profile development
+   ```
+
+4. Installer le build téléchargé sur le téléphone. Depuis `mobile`, démarrer Metro pour le client de développement :
+
+   ```powershell
+   npx expo start --dev-client --clear --lan --port 8081
+   ```
+
+5. Dans PladiChat, ouvrir **Paramètres > Activer les notifications** et accepter la permission Android. Les notifications affichent « Nouveau message » sans révéler le texte.
+
+Pour iOS, les identifiants APNs et un compte Apple Developer sont également requis. Pour tester seulement l'application et la messagerie sans push distant, Expo Go reste utilisable.
+
 ## Portée actuelle
 
-- Connexion, inscription, liste des conversations, demandes de contact, groupes, messages texte et images, états de lecture et indicateurs de frappe.
-- Paramètres du profil, changement de mot de passe, suppression et export JSON; mode « ne pas déranger » contrôlé par le backend.
-- L'interface applique le thème clair/sombre du téléphone.
-- Le backend fourni n'expose que les notifications push Web VAPID : les notifications natives en arrière-plan ne sont donc pas activées.
+- Connexion, inscription, liste des conversations, demandes de contact, groupes, messages texte, images et vocaux (durée maximale de 2 minutes), états de lecture, indicateurs de frappe, réponses, réactions, recherche, modification et suppression des messages.
+- Blocage et signalement d'un contact privé depuis une conversation; paramètres de profil, mot de passe, suppression et export JSON.
+- Thème système, clair ou sombre, enregistré sur l'appareil.
+- Notifications push natives Expo avec aperçu générique; un build de développement et les identifiants FCM/APNs sont nécessaires.
+- Les signalements sont enregistrés en attente dans la base de données du backend; aucun écran de modération administrateur n'est encore fourni.
 - Les appels audio/vidéo du site utilisent des API navigateur WebRTC et ne sont pas inclus dans ce client Expo.
-- Le backend ne fournit pas de chiffrement de bout en bout; ne présente pas les messages PladiChat comme privés de bout en bout.
+- Le backend stocke encore les messages en clair : le chiffrement de bout en bout n'est pas implémenté et ne doit pas être promis. Le modèle de récupération choisi est une phrase privée, à mettre en œuvre après validation d'une bibliothèque/protocole compatible et maintenu.

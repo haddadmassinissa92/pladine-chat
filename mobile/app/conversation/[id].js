@@ -1,14 +1,58 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { api, getErrorMessage } from '../../src/api/client';
-import { Card, Notice } from '../../src/components/ui';
+import { Avatar, Card, Notice } from '../../src/components/ui';
 import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
 
 const idOf = (value) => (typeof value === 'string' ? value : value?._id);
+const MAX_VOICE_DURATION_MS = 2 * 60 * 1000;
+const reportReasons = [
+  { value: 'harassment', label: 'Harcèlement' },
+  { value: 'spam', label: 'Spam' },
+  { value: 'inappropriate', label: 'Contenu inapproprié' },
+  { value: 'other', label: 'Autre' },
+];
+
+function AudioMessage({ uri, mine, colors }) {
+  const player = useAudioPlayer(uri);
+  const status = useAudioPlayerStatus(player);
+  const togglePlayback = async () => {
+    try {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      if (status.playing) player.pause();
+      else player.play();
+    } catch (playbackError) {
+      Alert.alert('Lecture audio impossible', getErrorMessage(playbackError));
+    }
+  };
+  return (
+    <Pressable
+      onPress={togglePlayback}
+      accessibilityRole="button"
+      accessibilityLabel={status.playing ? 'Mettre le message vocal en pause' : 'Écouter le message vocal'}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 170, paddingVertical: 5 }}
+    >
+      <Ionicons name={status.playing ? 'pause-circle' : 'play-circle'} size={29} color={mine ? colors.onPrimary : colors.primary} />
+      <Text style={{ color: mine ? colors.onPrimary : colors.text, fontSize: 14, fontWeight: '700' }}>
+        {status.playing ? 'Lecture du message vocal' : 'Message vocal'}
+      </Text>
+    </Pressable>
+  );
+}
 
 export default function ConversationScreen() {
   const { id, kind, title } = useLocalSearchParams();
@@ -17,16 +61,37 @@ export default function ConversationScreen() {
   const socket = useAuthStore((state) => state.socket);
   const c = useTheme();
   const router = useRouter();
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder);
   const listRef = useRef(null);
   const typingTimer = useRef(null);
+  const autoStopTriggered = useRef(false);
+  const skipAutoScroll = useRef(false);
   const [messages, setMessages] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [groupMemberIds, setGroupMemberIds] = useState([]);
   const [text, setText] = useState('');
   const [image, setImage] = useState(null);
+  const [audioAttachment, setAudioAttachment] = useState(null);
+  const [replyTo, setReplyTo] = useState(null);
+  const [editingMessage, setEditingMessage] = useState(null);
+  const [selectedMessage, setSelectedMessage] = useState(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState(null);
+  const [contactBlocked, setContactBlocked] = useState(false);
+  const [reportVisible, setReportVisible] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
   const [typing, setTyping] = useState('');
   const [busy, setBusy] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [successNotice, setSuccessNotice] = useState('');
 
   const loadMessages = useCallback(async () => {
     setError('');
@@ -36,6 +101,7 @@ export default function ConversationScreen() {
         isGroup ? api.get('/groups') : Promise.resolve({ data: [] }),
       ]);
       setMessages(response.data.messages || []);
+      setHasMore(Boolean(response.data.hasMore));
       if (isGroup) {
         const group = groupsResponse.data.find((entry) => entry._id === id);
         setGroupMemberIds((group?.members || []).map(idOf));
@@ -48,9 +114,77 @@ export default function ConversationScreen() {
     }
   }, [id, isGroup]);
 
+  // Le serveur renvoie les messages par pages : on charge les plus anciens à la demande
+  const loadOlderMessages = async () => {
+    if (loadingOlder || !hasMore || messages.length === 0) return;
+    setLoadingOlder(true);
+    try {
+      const response = await api.get(`/messages/${id}`, {
+        params: { isGroup, before: messages[0].createdAt },
+      });
+      const older = response.data.messages || [];
+      // La liste ne doit pas sauter tout en bas quand on ajoute des messages en haut
+      skipAutoScroll.current = true;
+      setTimeout(() => { skipAutoScroll.current = false; }, 800);
+      setMessages((current) => {
+        const known = new Set(current.map((message) => message._id));
+        return [...older.filter((message) => !known.has(message._id)), ...current];
+      });
+      setHasMore(Boolean(response.data.hasMore));
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const stopAudioRecording = useCallback(async () => {
+    if (!recorderState.isRecording) return;
+    await audioRecorder.stop();
+    if (audioRecorder.uri) setAudioAttachment({ uri: audioRecorder.uri });
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+  }, [audioRecorder, recorderState.isRecording]);
+
   useEffect(() => {
     loadMessages();
   }, [loadMessages]);
+
+  useEffect(() => {
+    if (!recorderState.isRecording) {
+      autoStopTriggered.current = false;
+      return;
+    }
+    if (recorderState.durationMillis < MAX_VOICE_DURATION_MS || autoStopTriggered.current) return;
+
+    autoStopTriggered.current = true;
+    stopAudioRecording()
+      .then(() => setSuccessNotice('Durée maximale de 2 minutes atteinte. Le message vocal est prêt à envoyer.'))
+      .catch((recordError) => setError(getErrorMessage(recordError)));
+  }, [recorderState.durationMillis, recorderState.isRecording, stopAudioRecording]);
+
+  useEffect(() => () => {
+    if (audioRecorder.isRecording) {
+      audioRecorder.stop()
+        .then(() => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }))
+        .catch((recordError) => console.error('Unable to stop the voice recording.', recordError));
+    }
+  }, [audioRecorder]);
+
+  useEffect(() => {
+    if (isGroup) return undefined;
+    let active = true;
+    api.get('/users/blocked-list')
+      .then((response) => {
+        const blockedUsers = response.data.blockedUsers || [];
+        if (active) setContactBlocked(blockedUsers.some((blockedUser) => idOf(blockedUser) === id));
+      })
+      .catch((requestError) => {
+        if (active) setError(getErrorMessage(requestError));
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, isGroup]);
 
   useEffect(() => {
     if (!socket) return undefined;
@@ -73,13 +207,35 @@ export default function ConversationScreen() {
     const onStopTyping = (data) => {
       if ((!isGroup && data.senderId === id) || (isGroup && data.groupId === id)) setTyping('');
     };
+    const onMessageEdited = (message) => {
+      setMessages((current) => current.map((item) => item._id === message._id ? message : item));
+    };
+    const onMessageDeleted = ({ messageId }) => {
+      setMessages((current) => current.filter((item) => item._id !== messageId));
+    };
+    const onMessageReaction = ({ messageId, reactions }) => {
+      setMessages((current) => current.map((item) => item._id === messageId ? { ...item, reactions } : item));
+    };
+    const onConversationCleared = (data) => {
+      if ((isGroup && data.groupId === id) || (!isGroup && data.senderId === id)) {
+        setMessages([]);
+      }
+    };
     socket.on('newMessage', onMessage);
+    socket.on('messageEdited', onMessageEdited);
+    socket.on('messageDeleted', onMessageDeleted);
+    socket.on('messageReaction', onMessageReaction);
+    socket.on('conversationCleared', onConversationCleared);
     socket.on('userTyping', onTyping);
     socket.on('groupUserTyping', onTyping);
     socket.on('userStopTyping', onStopTyping);
     socket.on('groupUserStopTyping', onStopTyping);
     return () => {
       socket.off('newMessage', onMessage);
+      socket.off('messageEdited', onMessageEdited);
+      socket.off('messageDeleted', onMessageDeleted);
+      socket.off('messageReaction', onMessageReaction);
+      socket.off('conversationCleared', onConversationCleared);
       socket.off('userTyping', onTyping);
       socket.off('groupUserTyping', onTyping);
       socket.off('userStopTyping', onStopTyping);
@@ -109,6 +265,7 @@ export default function ConversationScreen() {
   };
 
   const chooseImage = async () => {
+    if (recorderState.isRecording) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       setError('Autorise l’accès aux photos pour envoyer une image.');
@@ -118,17 +275,52 @@ export default function ConversationScreen() {
       mediaTypes: ['images'],
       quality: 0.8,
     });
-    if (!result.canceled) setImage(result.assets[0]);
+    if (!result.canceled) {
+      setImage(result.assets[0]);
+      setAudioAttachment(null);
+    }
+  };
+
+  const toggleAudioRecording = async () => {
+    setError('');
+    try {
+      if (recorderState.isRecording) {
+        await stopAudioRecording();
+        return;
+      }
+
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        setError('Autorise l’accès au microphone pour enregistrer un message vocal.');
+        return;
+      }
+      setImage(null);
+      setAudioAttachment(null);
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+    } catch (recordError) {
+      setError(getErrorMessage(recordError));
+    }
   };
 
   const send = async () => {
     const cleanText = text.trim();
-    if (!cleanText && !image) return;
+    if ((!cleanText && !image && !audioAttachment) || recorderState.isRecording) return;
     setSending(true);
     setError('');
     try {
+      if (editingMessage) {
+        const response = await api.put(`/messages/${editingMessage._id}`, { text: cleanText });
+        setMessages((current) => current.map((item) => item._id === editingMessage._id ? response.data : item));
+        setText('');
+        setEditingMessage(null);
+        setSelectedMessage(null);
+        return;
+      }
       const form = new FormData();
       if (cleanText) form.append('text', cleanText);
+      if (replyTo?._id) form.append('replyTo', replyTo._id);
       if (isGroup) form.append('groupId', String(id));
       if (image) {
         form.append('image', {
@@ -137,10 +329,20 @@ export default function ConversationScreen() {
           type: image.mimeType || 'image/jpeg',
         });
       }
+      if (audioAttachment) {
+        form.append('image', {
+          uri: audioAttachment.uri,
+          name: audioAttachment.uri.split('/').pop() || `voice-${Date.now()}.m4a`,
+          type: 'audio/mp4',
+        });
+      }
       const response = await api.post(`/messages/send/${id}`, form);
       setMessages((current) => current.some((item) => item._id === response.data._id) ? current : [...current, response.data]);
       setText('');
       setImage(null);
+      setAudioAttachment(null);
+      setReplyTo(null);
+      setSelectedMessage(null);
       socket?.emit(isGroup ? 'groupStopTyping' : 'stopTyping', isGroup
         ? { groupId: id, senderId: user._id, memberIds: groupMemberIds }
         : { receiverId: id, senderId: user._id });
@@ -151,69 +353,481 @@ export default function ConversationScreen() {
     }
   };
 
+  const reactToMessage = async (message, emoji) => {
+    try {
+      const response = await api.put(`/messages/react/${message._id}`, { emoji });
+      setMessages((current) => current.map((item) => item._id === message._id
+        ? { ...item, reactions: response.data.reactions }
+        : item));
+      setSelectedMessage(null);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    }
+  };
+
+  const deleteMessage = (message) => Alert.alert(
+    'Supprimer ce message ?',
+    'Cette action est définitive.',
+    [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.delete(`/messages/${message._id}`);
+            setMessages((current) => current.filter((item) => item._id !== message._id));
+            setSelectedMessage(null);
+          } catch (requestError) {
+            setError(getErrorMessage(requestError));
+          }
+        },
+      },
+    ],
+  );
+
+  const searchMessages = async () => {
+    const query = searchQuery.trim();
+    if (!query) {
+      setSearchResults(null);
+      return;
+    }
+    setSearching(true);
+    setError('');
+    try {
+      const response = await api.get(`/messages/search/${id}`, { params: { isGroup, q: query } });
+      setSearchResults(response.data.results || []);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const openSearchResult = async (result) => {
+    setError('');
+    try {
+      const response = await api.get(`/messages/around-date/${id}`, {
+        params: { isGroup, date: result.createdAt },
+      });
+      const nextMessages = response.data.messages || [];
+      const targetIndex = nextMessages.findIndex((message) => message._id === result._id);
+      setMessages(nextMessages);
+      setHighlightedMessageId(result._id);
+      setSearchResults(null);
+      setSearchOpen(false);
+      setSearchQuery('');
+      setTimeout(() => {
+        if (targetIndex >= 0) {
+          listRef.current?.scrollToIndex({ index: targetIndex, animated: true, viewPosition: 0.5 });
+        }
+      }, 150);
+      setTimeout(() => setHighlightedMessageId(null), 2200);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    }
+  };
+
+  const beginReply = (message) => {
+    setReplyTo(message);
+    setEditingMessage(null);
+    setSelectedMessage(null);
+  };
+
+  const beginEdit = (message) => {
+    setEditingMessage(message);
+    setReplyTo(null);
+    setImage(null);
+    setAudioAttachment(null);
+    setText(message.text || '');
+    setSelectedMessage(null);
+  };
+
+  const toggleBlock = async () => {
+    try {
+      const response = await api.put(`/users/block/${id}`);
+      setContactBlocked(response.data.blocked);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    }
+  };
+
+  const manageContact = () => Alert.alert(
+    'Actions du contact',
+    contactBlocked ? 'Ce contact est actuellement bloqué.' : 'Gère la sécurité de cette conversation.',
+    [
+      {
+        text: 'Signaler',
+        onPress: () => {
+          setReportReason('');
+          setReportDetails('');
+          setReportVisible(true);
+        },
+      },
+      {
+        text: contactBlocked ? 'Débloquer' : 'Bloquer',
+        style: contactBlocked ? 'default' : 'destructive',
+        onPress: toggleBlock,
+      },
+      { text: 'Annuler', style: 'cancel' },
+    ],
+  );
+
+  const submitReport = async () => {
+    if (!reportReason || reportBusy) return;
+    setReportBusy(true);
+    setError('');
+    setSuccessNotice('');
+    try {
+      await api.post(`/users/report/${id}`, {
+        reason: reportReason,
+        details: reportDetails.trim(),
+      });
+      setReportVisible(false);
+      setReportReason('');
+      setReportDetails('');
+      setSuccessNotice('Merci. Ton signalement a été transmis pour examen.');
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
   const renderMessage = ({ item }) => {
     const mine = idOf(item.sender) === user?._id;
+    const reactions = item.reactions || [];
+    const reactionCounts = reactions.reduce((counts, reaction) => {
+      counts[reaction.emoji] = (counts[reaction.emoji] || 0) + 1;
+      return counts;
+    }, {});
     return (
-      <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '84%', marginVertical: 4 }}>
-        <Card style={{ padding: 11, backgroundColor: mine ? c.accent : c.surface, borderColor: mine ? c.accent : c.border }}>
+      <Pressable
+        onLongPress={() => setSelectedMessage(item)}
+        delayLongPress={300}
+        accessibilityRole="button"
+        accessibilityLabel={`Message de ${mine ? 'toi' : item.sender?.username || 'un membre'}. Appuie longuement pour les actions.`}
+        style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '84%', marginVertical: 4 }}
+      >
+        <Card style={{ padding: 11, backgroundColor: mine ? c.primary : c.surface, borderColor: highlightedMessageId === item._id ? c.brand : mine ? c.primary : c.border, borderWidth: highlightedMessageId === item._id ? 2 : 1 }}>
           {isGroup && !mine ? <Text style={{ color: c.primary, fontSize: 12, fontWeight: '700', marginBottom: 4 }}>{item.sender?.username || 'Membre'}</Text> : null}
+          {item.replyTo ? (
+            <View style={{ borderLeftWidth: 3, borderLeftColor: mine ? c.onPrimary : c.primary, paddingLeft: 8, marginBottom: 7 }}>
+              <Text numberOfLines={1} style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700' }}>Réponse à</Text>
+              <Text numberOfLines={2} style={{ color: mine ? c.onPrimary : c.muted, fontSize: 12 }}>{item.replyTo.text || 'Message indisponible'}</Text>
+            </View>
+          ) : null}
           {item.image ? <Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10, marginBottom: item.text ? 8 : 0 }} resizeMode="cover" /> : null}
-          {item.text ? <Text style={{ color: c.text, fontSize: 16, lineHeight: 22 }}>{item.text}</Text> : null}
-          <Text style={{ color: c.muted, fontSize: 10, textAlign: 'right', marginTop: 5 }}>
+          {item.audio ? <AudioMessage uri={item.audio} mine={mine} colors={c} /> : null}
+          {item.text ? <Text style={{ color: mine ? c.onPrimary : c.text, fontSize: 16, lineHeight: 22 }}>{item.text}</Text> : null}
+          {Object.keys(reactionCounts).length ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 7 }}>
+              {Object.entries(reactionCounts).map(([emoji, count]) => (
+                <Pressable
+                  key={emoji}
+                  onPress={() => reactToMessage(item, emoji)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${count} réaction${count > 1 ? 's' : ''} ${emoji}`}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 12, backgroundColor: mine ? 'rgba(255,255,255,0.2)' : c.accent }}
+                >
+                  <Text style={{ fontSize: 13 }}>{emoji}</Text>
+                  <Text style={{ color: mine ? c.onPrimary : c.text, fontSize: 11 }}>{count}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          <Text style={{ color: mine ? c.onPrimary : c.muted, opacity: mine ? 0.8 : 1, fontSize: 10, textAlign: 'right', marginTop: 5 }}>
             {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            {item.edited ? ' · Modifié' : ''}
             {mine && !isGroup ? (item.status === 'read' ? ' · Lu' : ' · Envoyé') : ''}
           </Text>
         </Card>
-      </View>
+      </Pressable>
     );
   };
 
-  return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: c.bg }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
+  const renderSearchResult = ({ item }) => (
+    <Pressable
+      onPress={() => openSearchResult(item)}
+      accessibilityRole="button"
+      style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border }}
     >
-      <View style={{ minHeight: 60, paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.surface, borderBottomWidth: 1, borderBottomColor: c.border }}>
-        <Pressable onPress={() => router.back()} accessibilityRole="button"><Ionicons name="arrow-back" size={24} color={c.text} /></Pressable>
-        <View style={{ flex: 1 }}>
-          <Text numberOfLines={1} style={{ color: c.text, fontWeight: '800', fontSize: 17 }}>{title || 'Conversation'}</Text>
-          {typing ? <Text style={{ color: c.primary, fontSize: 12 }}>{typing}</Text> : null}
+      <Text numberOfLines={2} style={{ color: c.text, fontSize: 15 }}>{item.text}</Text>
+      <Text style={{ color: c.muted, fontSize: 11, marginTop: 5 }}>
+        {item.sender?.username || 'Message'} · {new Date(item.createdAt).toLocaleDateString()}
+      </Text>
+    </Pressable>
+  );
+
+  const sendDisabled = sending || recorderState.isRecording || (!text.trim() && !image && !audioAttachment);
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView
+        style={{ flex: 1, backgroundColor: c.bg }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
+      >
+        <View style={{ minHeight: 62, paddingHorizontal: 15, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.surface, borderBottomWidth: 1, borderBottomColor: c.border }}>
+          <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Retour" style={{ padding: 4 }}>
+            <Ionicons name="arrow-back" size={23} color={c.text} />
+          </Pressable>
+          <Avatar name={title || 'Conversation'} group={isGroup} size={40} />
+          <View style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={{ color: c.text, fontWeight: '800', fontSize: 16 }}>{title || 'Conversation'}</Text>
+            {typing ? <Text style={{ color: c.primary, fontSize: 12, marginTop: 2 }}>{typing}</Text> : null}
+          </View>
+          <Pressable
+            onPress={() => {
+              setSearchOpen((open) => !open);
+              setSearchResults(null);
+              setSearchQuery('');
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Rechercher dans la conversation"
+            style={{ padding: 7 }}
+          >
+            <Ionicons name="search-outline" size={21} color={c.text} />
+          </Pressable>
+          {!isGroup ? (
+            <Pressable
+              onPress={manageContact}
+              accessibilityRole="button"
+              accessibilityLabel={contactBlocked ? 'Débloquer ce contact' : 'Bloquer ce contact'}
+              style={{ padding: 7 }}
+            >
+              <Ionicons name="ellipsis-vertical" size={20} color={c.text} />
+            </Pressable>
+          ) : null}
         </View>
-      </View>
-      <Notice>{error}</Notice>
-      {busy ? <ActivityIndicator color={c.primary} style={{ flex: 1 }} /> : (
-        <FlatList
-          ref={listRef}
-          data={messages}
-          keyExtractor={(item) => item._id}
-          renderItem={renderMessage}
-          contentContainerStyle={{ padding: 14, flexGrow: 1, justifyContent: messages.length ? 'flex-end' : 'center' }}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
-          ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center' }}>Dis bonjour 👋</Text>}
-        />
-      )}
-      {image ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 }}>
-          <Image source={{ uri: image.uri }} style={{ width: 54, height: 54, borderRadius: 9 }} />
-          <Pressable onPress={() => setImage(null)}><Ionicons name="close-circle" size={23} color={c.danger} /></Pressable>
+        {searchOpen ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: c.surface, borderBottomWidth: 1, borderBottomColor: c.border }}>
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              onSubmitEditing={searchMessages}
+              returnKeyType="search"
+              placeholder="Rechercher un message"
+              placeholderTextColor={c.muted}
+              accessibilityLabel="Rechercher un message"
+              style={{ flex: 1, height: 42, borderRadius: 12, paddingHorizontal: 12, backgroundColor: c.bg, color: c.text }}
+            />
+            <Pressable onPress={searchMessages} disabled={searching} accessibilityRole="button" accessibilityLabel="Lancer la recherche" style={{ padding: 8 }}>
+              {searching ? <ActivityIndicator size="small" color={c.primary} /> : <Ionicons name="search" size={21} color={c.primary} />}
+            </Pressable>
+          </View>
+        ) : null}
+        {selectedMessage ? (
+          <View style={{ paddingHorizontal: 12, paddingVertical: 9, backgroundColor: c.surface, borderBottomWidth: 1, borderBottomColor: c.border }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <Text numberOfLines={1} style={{ flex: 1, color: c.muted, fontSize: 12 }}>{selectedMessage.text || 'Pièce jointe'}</Text>
+              <Pressable onPress={() => setSelectedMessage(null)} accessibilityRole="button" accessibilityLabel="Fermer les actions">
+                <Ionicons name="close" size={20} color={c.muted} />
+              </Pressable>
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+              <Pressable onPress={() => beginReply(selectedMessage)} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 15, backgroundColor: c.accent }}>
+                <Text style={{ color: c.primary, fontSize: 12, fontWeight: '700' }}>Répondre</Text>
+              </Pressable>
+              {['👍', '❤️', '😂'].map((emoji) => (
+                <Pressable key={emoji} onPress={() => reactToMessage(selectedMessage, emoji)} accessibilityRole="button" accessibilityLabel={`Réagir ${emoji}`} style={{ paddingHorizontal: 9, paddingVertical: 6, borderRadius: 15, backgroundColor: c.accent }}>
+                  <Text>{emoji}</Text>
+                </Pressable>
+              ))}
+              {idOf(selectedMessage.sender) === user?._id && selectedMessage.text ? (
+                <Pressable onPress={() => beginEdit(selectedMessage)} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 15, backgroundColor: c.accent }}>
+                  <Text style={{ color: c.primary, fontSize: 12, fontWeight: '700' }}>Modifier</Text>
+                </Pressable>
+              ) : null}
+              {idOf(selectedMessage.sender) === user?._id ? (
+                <Pressable onPress={() => deleteMessage(selectedMessage)} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 15, backgroundColor: c.accent }}>
+                  <Text style={{ color: c.danger, fontSize: 12, fontWeight: '700' }}>Supprimer</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+        <Notice>{error}</Notice>
+        <Notice tone="success">{successNotice}</Notice>
+        {busy ? <ActivityIndicator color={c.primary} style={{ flex: 1 }} /> : (
+          <FlatList
+            ref={listRef}
+            data={searchResults === null ? messages : searchResults}
+            keyExtractor={(item) => item._id}
+            renderItem={searchResults === null ? renderMessage : renderSearchResult}
+            contentContainerStyle={{ padding: 14, flexGrow: 1, justifyContent: (searchResults === null ? messages : searchResults).length ? 'flex-end' : 'center' }}
+            onContentSizeChange={() => {
+              if (searchResults === null && !skipAutoScroll.current) listRef.current?.scrollToEnd({ animated: false });
+            }}
+            maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+            ListHeaderComponent={searchResults === null && hasMore ? (
+              <Pressable
+                onPress={loadOlderMessages}
+                disabled={loadingOlder}
+                accessibilityRole="button"
+                accessibilityLabel="Charger les messages précédents"
+                style={{ alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, marginBottom: 10 }}
+              >
+                {loadingOlder
+                  ? <ActivityIndicator color={c.primary} />
+                  : <Text style={{ color: c.primary, fontWeight: '700' }}>Charger les messages précédents</Text>}
+              </Pressable>
+            ) : null}
+            onScrollToIndexFailed={({ index }) => setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true }), 200)}
+            ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center' }}>{searchResults === null ? 'Dis bonjour 👋' : 'Aucun résultat trouvé.'}</Text>}
+          />
+        )}
+        {replyTo || editingMessage ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 7, backgroundColor: c.surface }}>
+            <View style={{ flex: 1, borderLeftWidth: 3, borderLeftColor: editingMessage ? c.brand : c.primary, paddingLeft: 8 }}>
+              <Text style={{ color: editingMessage ? c.brand : c.primary, fontSize: 11, fontWeight: '700' }}>{editingMessage ? 'Modifier le message' : 'Réponse à'}</Text>
+              <Text numberOfLines={1} style={{ color: c.muted, fontSize: 12 }}>{editingMessage?.text || replyTo?.text || 'Pièce jointe'}</Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                setReplyTo(null);
+                setEditingMessage(null);
+                setText('');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Annuler la réponse ou modification"
+            >
+              <Ionicons name="close-circle" size={22} color={c.muted} />
+            </Pressable>
+          </View>
+        ) : null}
+        {image && !editingMessage ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 6 }}>
+            <Image source={{ uri: image.uri }} style={{ width: 54, height: 54, borderRadius: 11 }} />
+            <Pressable onPress={() => setImage(null)} accessibilityRole="button" accessibilityLabel="Retirer l’image">
+              <Ionicons name="close-circle" size={23} color={c.danger} />
+            </Pressable>
+          </View>
+        ) : null}
+        {audioAttachment && !editingMessage ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
+            <Ionicons name="mic" size={22} color={c.primary} />
+            <Text style={{ flex: 1, color: c.text }}>Message vocal prêt à envoyer</Text>
+            <Pressable onPress={() => setAudioAttachment(null)} accessibilityRole="button" accessibilityLabel="Retirer le message vocal">
+              <Ionicons name="close-circle" size={23} color={c.danger} />
+            </Pressable>
+          </View>
+        ) : null}
+        {recorderState.isRecording ? (
+          <Text style={{ color: c.danger, paddingHorizontal: 18, paddingBottom: 5 }}>
+            Enregistrement vocal {Math.floor(recorderState.durationMillis / 60000)}:{String(Math.floor(recorderState.durationMillis / 1000) % 60).padStart(2, '0')} — appuie sur stop pour terminer (max. 2 min).
+          </Text>
+        ) : null}
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: c.surface, borderTopColor: c.border, borderTopWidth: 1 }}>
+          {!editingMessage ? (
+            <Pressable
+              onPress={chooseImage}
+              disabled={sending || recorderState.isRecording || Boolean(audioAttachment)}
+              accessibilityRole="button"
+              accessibilityLabel="Joindre une image"
+              style={{ padding: 8, opacity: sending || recorderState.isRecording || audioAttachment ? 0.45 : 1 }}
+            >
+              <Ionicons name="image-outline" size={23} color={c.primary} />
+            </Pressable>
+          ) : null}
+          {!editingMessage ? (
+            <Pressable
+              onPress={toggleAudioRecording}
+              disabled={sending || Boolean(image) || Boolean(audioAttachment)}
+              accessibilityRole="button"
+              accessibilityLabel={recorderState.isRecording ? 'Arrêter l’enregistrement vocal' : 'Enregistrer un message vocal'}
+              style={{ padding: 8, opacity: sending || image || audioAttachment ? 0.45 : 1 }}
+            >
+              <Ionicons name={recorderState.isRecording ? 'stop-circle' : 'mic-outline'} size={24} color={recorderState.isRecording ? c.danger : c.primary} />
+            </Pressable>
+          ) : null}
+          <TextInput
+            value={text}
+            onChangeText={notifyTyping}
+            placeholder={editingMessage ? 'Modifier le message…' : 'Écrire un message…'}
+            placeholderTextColor={c.muted}
+            accessibilityLabel="Écrire un message"
+            multiline
+            maxLength={2000}
+            style={{ flex: 1, maxHeight: 110, minHeight: 44, borderWidth: 1, borderColor: c.border, borderRadius: 17, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: c.bg, color: c.text, fontSize: 16 }}
+          />
+          <Pressable
+            onPress={send}
+            disabled={sendDisabled}
+            accessibilityRole="button"
+            accessibilityLabel="Envoyer le message"
+            style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center', opacity: sendDisabled ? 0.55 : 1 }}
+          >
+            {sending ? <ActivityIndicator color={c.onPrimary} size="small" /> : <Ionicons name="send" size={18} color={c.onPrimary} />}
+          </Pressable>
         </View>
-      ) : null}
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 10, backgroundColor: c.surface, borderTopColor: c.border, borderTopWidth: 1 }}>
-        <Pressable onPress={chooseImage} accessibilityLabel="Joindre une image"><Ionicons name="image-outline" size={25} color={c.primary} style={{ padding: 8 }} /></Pressable>
-        <TextInput
-          value={text}
-          onChangeText={notifyTyping}
-          placeholder="Écrire un message…"
-          placeholderTextColor={c.muted}
-          multiline
-          maxLength={2000}
-          style={{ flex: 1, maxHeight: 110, minHeight: 42, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: c.bg, color: c.text, fontSize: 16 }}
-        />
-        <Pressable onPress={send} disabled={sending || (!text.trim() && !image)} accessibilityLabel="Envoyer le message" style={{ width: 43, height: 43, borderRadius: 22, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center', opacity: sending ? 0.6 : 1 }}>
-          {sending ? <ActivityIndicator color={c.onPrimary} size="small" /> : <Ionicons name="send" size={18} color={c.onPrimary} />}
-        </Pressable>
-      </View>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+      <Modal
+        visible={reportVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!reportBusy) setReportVisible(false);
+        }}
+      >
+        <View style={{ flex: 1, justifyContent: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.55)' }}>
+          <View style={{ padding: 18, borderRadius: 20, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, gap: 14 }}>
+            <Text accessibilityRole="header" style={{ color: c.text, fontSize: 19, fontWeight: '800' }}>Signaler ce contact</Text>
+            <Text style={{ color: c.muted, lineHeight: 20 }}>Choisis le motif. Ton signalement sera transmis pour examen.</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {reportReasons.map((reason) => (
+                <Pressable
+                  key={reason.value}
+                  onPress={() => setReportReason(reason.value)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: reportReason === reason.value }}
+                  style={{
+                    width: '48%',
+                    alignItems: 'center',
+                    paddingVertical: 10,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: reportReason === reason.value ? c.primary : c.border,
+                    backgroundColor: reportReason === reason.value ? c.accent : c.bg,
+                  }}
+                >
+                  <Text style={{ color: reportReason === reason.value ? c.primary : c.text, fontSize: 12, fontWeight: '700' }}>{reason.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              value={reportDetails}
+              onChangeText={setReportDetails}
+              placeholder="Détails facultatifs"
+              placeholderTextColor={c.muted}
+              accessibilityLabel="Détails facultatifs du signalement"
+              multiline
+              maxLength={500}
+              style={{ minHeight: 86, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 12, color: c.text, backgroundColor: c.bg, textAlignVertical: 'top' }}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
+              <Pressable
+                onPress={() => setReportVisible(false)}
+                disabled={reportBusy}
+                accessibilityRole="button"
+                style={{ paddingHorizontal: 12, paddingVertical: 10 }}
+              >
+                <Text style={{ color: c.muted, fontWeight: '700' }}>Annuler</Text>
+              </Pressable>
+              <Pressable
+                onPress={submitReport}
+                disabled={!reportReason || reportBusy}
+                accessibilityRole="button"
+                style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: c.primary, opacity: !reportReason || reportBusy ? 0.55 : 1 }}
+              >
+                {reportBusy
+                  ? <ActivityIndicator size="small" color={c.onPrimary} />
+                  : <Text style={{ color: c.onPrimary, fontWeight: '700' }}>Envoyer</Text>}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
   );
 }

@@ -13,7 +13,7 @@ const rateLimit = require('express-rate-limit');
 const { body, validationResult } = require('express-validator');
 
 // Importation des fonctions de controller d'accès et du middleware de protection de session
-const { checkAuth } = require('../controllers/auth.controller');
+const { checkAuth, getSocketToken } = require('../controllers/auth.controller');
 const {
   signup,
   login,
@@ -110,8 +110,8 @@ const signupValidation = [
     .withMessage('Adresse email invalide.')
     .normalizeEmail(),
   body('password')
-    .isLength({ min: 6 })
-    .withMessage('Le mot de passe doit contenir au moins 6 caractères.'),
+    .isLength({ min: 8, max: 72 })
+    .withMessage('Le mot de passe doit contenir entre 8 et 72 caractères.'),
 ];
 
 // Règles de validation pour la connexion : on vérifie juste la présence
@@ -132,8 +132,8 @@ const emailOnlyValidation = [
 // le lien de réinitialisation reçu par email)
 const newPasswordValidation = [
   body('password')
-    .isLength({ min: 6 })
-    .withMessage('Le mot de passe doit contenir au moins 6 caractères.'),
+    .isLength({ min: 8, max: 72 })
+    .withMessage('Le mot de passe doit contenir entre 8 et 72 caractères.'),
 ];
 
 // Enregistrement des points d'accès (endpoints) publics gérant l'inscription, 
@@ -154,6 +154,9 @@ router.post('/reset-password/:token', emailActionLimiter, newPasswordValidation,
 // Enregistrement du point d'accès sécurisé permettant au client de 
 // valider la persistance de sa session active
 router.get('/me', protect, checkAuth);
+
+// Jeton de 2 minutes pour ouvrir la connexion temps réel (socket)
+router.get('/socket-token', protect, getSocketToken);
 
 // Publication et exportation du routeur configuré pour l'intégrer au serveur principal Express
 module.exports = router;

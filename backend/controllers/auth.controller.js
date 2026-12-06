@@ -2,31 +2,33 @@
 
 // Importation des outils de hachage de mot de passe, de gestion des jetons (JWT) et du modèle utilisateur
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const User = require("../models/user.model");
 const logger = require("../logger");
+const {
+  generateTokenAndSetCookie,
+  clearSessionCookie,
+  signSocketToken,
+  hashToken,
+} = require("../utils/session");
 const { sendVerificationEmail, sendPasswordResetEmail } = require("../email.service");
 
-// Fonction utilitaire interne chargée de créer un jeton de session chiffré (valable 7 jours)
-// et de l'injecter directement dans les cookies de réponse du navigateur pour sécuriser le stockage.
-// Le "tokenVersion" est inclus dans le jeton : "Déconnexion de tous les appareils" incrémente
-// ce compteur en base, ce qui invalide immédiatement tous les jetons déjà émis (voir
-// auth.middleware.js, qui compare la version du jeton à celle stockée en base à chaque requête).
-const generateTokenAndSetCookie = (userId, tokenVersion, res) => {
-  const token = jwt.sign({ userId, tokenVersion }, process.env.JWT_SECRET, {
-    expiresIn: "7d",
-  });
+// La création du jeton de session, du cookie, du jeton temporaire du socket et le
+// hachage des jetons d'email sont dans utils/session.js (partagés avec les autres
+// contrôleurs et le middleware).
 
-  // Configuration stricte du cookie (anti-XSS et sécurisé selon l'environnement de déploiement)
-  res.cookie("token", token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 jours
-  });
-
-  return token;
+// Liste des écritures possibles d'une adresse email dans la base. L'inscription
+// "normalise" l'adresse (minuscules, et pour Gmail : points et "+étiquette"
+// retirés), alors que le changement d'email la met seulement en minuscules.
+// Pour qu'on puisse toujours se connecter, on cherche les deux formes.
+const emailCandidates = (rawEmail) => {
+  const lower = String(rawEmail).trim().toLowerCase();
+  const candidates = new Set([lower]);
+  const [local, domain] = lower.split("@");
+  if (domain === "gmail.com" || domain === "googlemail.com") {
+    candidates.add(`${local.split("+")[0].replace(/\./g, "")}@gmail.com`);
+  }
+  return [...candidates];
 };
 
 const authResponse = (req, user, token) => ({
@@ -54,7 +56,14 @@ exports.signup = async (req, res) => {
     const { username, email, password } = req.body;
 
     // Vérification de la disponibilité de l'adresse email et du nom d'utilisateur
-    const existingUser = await User.findOne({ $or: [{ email }, { username }] });
+    // Le nom d'utilisateur est comparé sans tenir compte des majuscules : sans ça,
+    // "Alice" et "alice" pourraient coexister (usurpation d'identité).
+    const existingUser = await User.findOne({
+      $or: [
+        { email: { $in: emailCandidates(email) } },
+        { username: new RegExp(`^${username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") },
+      ],
+    });
     if (existingUser) {
       return res
         .status(400)
@@ -93,7 +102,7 @@ exports.verifyEmail = async (req, res) => {
     const { token } = req.params;
 
     const user = await User.findOne({
-      verificationToken: token,
+      verificationToken: hashToken(token),
       verificationTokenExpires: { $gt: Date.now() },
     });
 
@@ -124,11 +133,11 @@ exports.verifyEmail = async (req, res) => {
 exports.resendVerificationEmail = async (req, res) => {
   try {
     const { email } = req.body;
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: { $in: emailCandidates(email) } });
 
     if (user && !user.isVerified) {
       const verificationToken = crypto.randomBytes(32).toString("hex");
-      user.verificationToken = verificationToken;
+      user.verificationToken = hashToken(verificationToken);
       user.verificationTokenExpires = Date.now() + 24 * 60 * 60 * 1000;
       await user.save();
       await sendVerificationEmail(user, verificationToken);
@@ -152,7 +161,7 @@ exports.login = async (req, res) => {
     const { email, password } = req.body;
 
     // Recherche de l'utilisateur par son adresse email unique
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: { $in: emailCandidates(email) } });
     if (!user) {
       return res
         .status(400)
@@ -192,11 +201,12 @@ exports.login = async (req, res) => {
 exports.forgotPassword = async (req, res) => {
   try {
     const { email } = req.body;
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: { $in: emailCandidates(email) } });
 
     if (user) {
       const resetToken = crypto.randomBytes(32).toString("hex");
-      user.resetPasswordToken = resetToken;
+      // Seule l'empreinte est stockée ; le vrai jeton n'existe que dans l'email
+      user.resetPasswordToken = hashToken(resetToken);
       user.resetPasswordExpires = Date.now() + 60 * 60 * 1000; // 1 heure
       await user.save();
       await sendPasswordResetEmail(user, resetToken);
@@ -220,7 +230,7 @@ exports.resetPassword = async (req, res) => {
     const { password } = req.body;
 
     const user = await User.findOne({
-      resetPasswordToken: token,
+      resetPasswordToken: hashToken(token),
       resetPasswordExpires: { $gt: Date.now() },
     });
 
@@ -233,6 +243,9 @@ exports.resetPassword = async (req, res) => {
     user.password = await bcrypt.hash(password, 10);
     user.resetPasswordToken = null;
     user.resetPasswordExpires = null;
+    // Toutes les sessions déjà ouvertes (y compris celle d'un éventuel intrus)
+    // deviennent invalides : il faut se reconnecter avec le nouveau mot de passe
+    user.tokenVersion += 1;
     await user.save();
 
     res.status(200).json({ message: "Mot de passe réinitialisé. Tu peux te reconnecter." });
@@ -246,11 +259,7 @@ exports.resetPassword = async (req, res) => {
 // pour déconnecter immédiatement le navigateur de l'utilisateur du serveur de chat
 exports.logout = (req, res) => {
   // Suppression explicite du cookie de session avec les mêmes options d'environnement
-  res.clearCookie("token", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-  });
+  clearSessionCookie(res);
   res.status(200).json({ message: "Déconnexion réussie." });
 };
 
@@ -261,11 +270,7 @@ exports.logoutAllDevices = async (req, res) => {
   try {
     await User.findByIdAndUpdate(req.user._id, { $inc: { tokenVersion: 1 } });
 
-    res.clearCookie("token", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-    });
+    clearSessionCookie(res);
 
     res.status(200).json({
       message: "Déconnecté de tous les appareils. Reconnecte-toi pour continuer.",
@@ -281,4 +286,12 @@ exports.logoutAllDevices = async (req, res) => {
 exports.checkAuth = (req, res) => {
   // Renvoi immédiat des données de l'utilisateur authentifié au client (Frontend)
   res.status(200).json(req.user);
+};
+
+// Jeton de 2 minutes qui sert uniquement à ouvrir la connexion temps réel (socket)
+// du site web. Le cookie de session est httpOnly : le navigateur ne peut pas le
+// transmettre lui-même au serveur de sockets, d'où ce jeton court délivré à la demande.
+// (L'appli mobile, elle, présente directement son jeton de session.)
+exports.getSocketToken = (req, res) => {
+  res.status(200).json({ token: signSocketToken(req.user) });
 };

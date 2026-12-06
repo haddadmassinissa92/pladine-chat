@@ -1,33 +1,44 @@
 import { useColorScheme } from 'react-native';
+import { usePreferencesStore } from './store/preferences';
 
+// Couleurs sémantiques communes aux écrans, déclinées pour les thèmes clair et sombre.
 const palettes = {
   light: {
-    bg: '#F6F7FB',
+    bg: '#ffffff',
     surface: '#FFFFFF',
-    text: '#171A2B',
-    muted: '#72788D',
-    border: '#E7E9F1',
-    primary: '#5146E5',
+    text: '#171717',
+    muted: '#71717a',
+    border: '#e4e4e7',
+    primary: '#4f46e5',
     onPrimary: '#FFFFFF',
-    accent: '#EDEBFF',
+    brand: '#db2777',
+    group: '#059669',
+    onGroup: '#FFFFFF',
+    accent: '#eef2ff',
     danger: '#C83B52',
     success: '#19856B',
   },
   dark: {
-    bg: '#10111A',
-    surface: '#191B27',
-    text: '#F5F5FA',
-    muted: '#A0A3B4',
-    border: '#2A2D3C',
-    primary: '#9A91FF',
-    onPrimary: '#141326',
-    accent: '#292643',
+    bg: '#0a0a0a',
+    surface: '#171717',
+    text: '#ededed',
+    muted: '#a1a1aa',
+    border: '#27272a',
+    primary: '#4f46e5',
+    onPrimary: '#FFFFFF',
+    brand: '#db2777',
+    group: '#059669',
+    onGroup: '#FFFFFF',
+    accent: '#1e1b4b',
     danger: '#FF7A8D',
     success: '#6AD1B5',
   },
 };
 
 export function useTheme() {
+  // Le thème système suit le téléphone; les autres choix restent fixes.
   const scheme = useColorScheme();
-  return palettes[scheme === 'dark' ? 'dark' : 'light'];
+  const themeMode = usePreferencesStore((state) => state.themeMode);
+  const activeScheme = themeMode === 'system' ? scheme : themeMode;
+  return palettes[activeScheme === 'dark' ? 'dark' : 'light'];
 }
