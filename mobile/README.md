@@ -62,7 +62,7 @@ Pour iOS, les identifiants APNs et un compte Apple Developer sont également req
 ## Portée actuelle
 
 - Connexion, inscription, liste des conversations, demandes de contact, groupes, messages texte, images et vocaux (durée maximale de 2 minutes), états de lecture, indicateurs de frappe, réponses, réactions, recherche, modification et suppression des messages.
-- Blocage et signalement d'un contact privé depuis une conversation; paramètres de profil, mot de passe, suppression et export JSON.
+- Changement de photo de profil depuis l'onglet Profil; blocage et signalement d'un contact privé depuis une conversation; mot de passe, suppression et export JSON.
 - Thème système, clair ou sombre, enregistré sur l'appareil.
 - Notifications push natives Expo avec aperçu générique; un build de développement et les identifiants FCM/APNs sont nécessaires.
 - Les signalements sont enregistrés en attente dans la base de données du backend; aucun écran de modération administrateur n'est encore fourni.

@@ -1,6 +1,6 @@
 # PladiChat — Backend
 
-Real-time chat API built with Node.js, Express, and Socket.io — the backend powering [PladiChat](https://pladine-chat.vercel.app), a WhatsApp/Messenger-style messaging app.
+Real-time chat API built with Node.js, Express, and Socket.io — the backend powering [PladiChat](https://pladichat-frontend.vercel.app), a WhatsApp/Messenger-style messaging app.
 
 **Live API:** https://pladichat-backend.onrender.com
 **Frontend repo:** https://github.com/haddadmassinissa92/pladichat-frontend-only
