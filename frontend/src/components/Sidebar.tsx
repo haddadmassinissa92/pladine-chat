@@ -466,8 +466,6 @@ export default function Sidebar() {
       typeof document !== "undefined" &&
       document.documentElement.classList.contains("dark"),
   );
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
   // État des notifications push : vérifie au chargement si on est déjà abonné
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
@@ -845,7 +843,8 @@ export default function Sidebar() {
   };
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
     setUploading(true);
     setAvatarUploadError("");
@@ -858,7 +857,7 @@ export default function Sidebar() {
       }
     } finally {
       setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      input.value = "";
     }
   };
 
@@ -1418,19 +1417,23 @@ export default function Sidebar() {
                   size="w-24 h-24 text-3xl mx-auto"
                 />
               </button>
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setAvatarUploadError("");
-                  fileInputRef.current?.click();
-                }}
-                disabled={uploading}
-                aria-label="Changer la photo de profil"
-                className="absolute bottom-0 right-0 bg-accent-600 hover:bg-accent-700 transition text-white rounded-full w-8 h-8 flex items-center justify-center border-2 border-white dark:border-zinc-900 disabled:opacity-60"
+              <label
+                onClick={() => setAvatarUploadError("")}
+                className={`absolute bottom-0 right-0 bg-accent-600 hover:bg-accent-700 transition text-white rounded-full w-8 h-8 flex items-center justify-center border-2 border-white dark:border-zinc-900 ${
+                  uploading ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+                }`}
               >
-                <Camera size={14} strokeWidth={2} />
-              </button>
+                <Camera size={14} strokeWidth={2} aria-hidden="true" />
+                <span className="sr-only">Choisir une photo de profil</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  aria-label="Choisir une photo de profil"
+                  disabled={uploading}
+                  onChange={handleAvatarChange}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                />
+              </label>
             </div>
             {avatarUploadError && (
               <p role="alert" className="text-xs text-red-600 mt-2">
@@ -2865,13 +2868,6 @@ export default function Sidebar() {
           </button>
         </div>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={handleAvatarChange}
-        />
       </div>
 
       {/* Modale : fond d'écran par défaut de l'application, centrée à l'écran */}
