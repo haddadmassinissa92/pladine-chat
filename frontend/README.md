@@ -1,8 +1,8 @@
 # PladiChat — Frontend
 
-Next.js frontend for [PladiChat](https://pladine-chat.vercel.app), a real-time WhatsApp/Messenger-style chat application.
+Next.js frontend for [PladiChat](https://pladichat-frontend.vercel.app), a real-time WhatsApp/Messenger-style chat application.
 
-**Live demo:** https://pladine-chat.vercel.app
+**Live demo:** https://pladichat-frontend.vercel.app
 **Backend repo:** https://github.com/haddadmassinissa92/pladine-chat
 
 > The backend runs on Render's free tier, which sleeps after inactivity — the first request after a while may take 30–60 seconds.

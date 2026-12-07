@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "437371113525",
+    "project_id": "pladichat",
+    "storage_bucket": "pladichat.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:437371113525:android:474bbad1651f2d4b34217c",
+        "android_client_info": {
+          "package_name": "com.pladichat.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDMeMDIj4HBBS74mWGxC3_ccdrqwfn0UoM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

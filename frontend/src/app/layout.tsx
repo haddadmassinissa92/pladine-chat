@@ -2,14 +2,14 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://pladine-chat.vercel.app"),
+  metadataBase: new URL("https://pladichat-frontend.vercel.app"),
   title: "PladiChat",
   description: "Application de chat en temps réel",
   manifest: "/manifest.json",
   openGraph: {
     title: "PladiChat",
     description: "Messagerie instantanée en temps réel — messages privés, groupes, appels et bien plus.",
-    url: "https://pladine-chat.vercel.app",
+    url: "https://pladichat-frontend.vercel.app",
     siteName: "PladiChat",
     images: [
       {
@@ -91,7 +91,7 @@ const accentScript = `
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="en"
+      lang="fr"
       className="h-full antialiased"
     >
       <head>
