@@ -38,7 +38,7 @@ Le profil `preview` est configuré pour produire une APK. L'URL d'API utilisée 
 
 ## Tester les notifications push natives
 
-Les notifications push à distance ne fonctionnent pas dans Expo Go. Il faut créer et installer un build de développement, puis configurer les identifiants FCM v1 Android dans le projet EAS.
+Les notifications push à distance ne fonctionnent pas dans Expo Go. Pour Android, télécharge depuis Firebase le fichier `google-services.json` de l’application Android `com.pladichat.mobile`, place-le dans `mobile/google-services.json`, puis ajoute `"googleServicesFile": "./google-services.json"` dans la section `"android"` de `app.json`. Configure aussi la clé privée du compte de service Firebase dans les identifiants FCM v1 du projet EAS, puis crée et installe un nouveau build. Le fichier `google-services.json` contient des identifiants publics du projet; la clé privée du compte de service, elle, ne doit jamais être commitée.
 
 1. Déployer aussi le dossier `backend` modifié : l'application enregistre son jeton via les routes `/api/users/push-subscribe-native` et `/api/users/push-unsubscribe-native`.
 2. Se connecter à Expo et configurer les identifiants Android FCM v1 dans les identifiants EAS du projet.

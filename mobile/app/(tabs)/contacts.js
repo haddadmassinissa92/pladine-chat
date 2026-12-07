@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
 import { api, getErrorMessage } from '../../src/api/client';
 import { ActionButton, Avatar, Card, EmptyState, Field, Heading, Notice, Page } from '../../src/components/ui';
+import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
 
 export default function ContactsScreen() {
+  const socket = useAuthStore((state) => state.socket);
   const c = useTheme();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
@@ -15,6 +17,7 @@ export default function ContactsScreen() {
   const [notice, setNotice] = useState('');
 
   const loadRequests = useCallback(async () => {
+    setError('');
     try {
       const response = await api.get('/users/contact-requests');
       setRequests(response.data.requests || []);
@@ -25,26 +28,37 @@ export default function ContactsScreen() {
 
   useEffect(() => {
     loadRequests();
-  }, [loadRequests]);
+    if (!socket) return undefined;
+    socket.on('contactRequestReceived', loadRequests);
+    return () => socket.off('contactRequestReceived', loadRequests);
+  }, [loadRequests, socket]);
 
   useEffect(() => {
-    const timer = setTimeout(async () => {
-      if (!query.trim()) {
-        setResults([]);
-        return;
-      }
-      setBusy(true);
+    const search = query.trim();
+    if (search.length < 2) {
+      setResults([]);
+      setBusy(false);
       setError('');
+      return undefined;
+    }
+
+    let active = true;
+    setBusy(true);
+    setError('');
+    const timer = setTimeout(async () => {
       try {
-        const response = await api.get('/users/discover', { params: { search: query.trim() } });
-        setResults(response.data.users || []);
+        const response = await api.get('/users/discover', { params: { search } });
+        if (active) setResults(response.data.users || []);
       } catch (requestError) {
-        setError(getErrorMessage(requestError));
+        if (active) setError(getErrorMessage(requestError));
       } finally {
-        setBusy(false);
+        if (active) setBusy(false);
       }
     }, 350);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [query]);
 
   const sendRequest = async (person) => {
@@ -103,7 +117,7 @@ export default function ContactsScreen() {
       </View>
       {mode === 'discover' ? (
         <>
-          <Field label="Recherche" value={query} onChangeText={setQuery} placeholder="Nom ou e-mail" returnKeyType="search" />
+          <Field label="Recherche" value={query} onChangeText={setQuery} placeholder="Nom d'utilisateur" returnKeyType="search" />
           {busy ? <ActivityIndicator color={c.primary} style={{ marginTop: 20 }} /> : null}
           <FlatList
             data={results}
@@ -112,8 +126,12 @@ export default function ContactsScreen() {
             ListEmptyComponent={(
               <EmptyState
                 icon={query ? 'search-outline' : 'people-outline'}
-                title={query ? 'Aucun résultat' : 'Trouve tes contacts'}
-                description={query ? 'Essaie un autre nom ou une autre adresse e-mail.' : 'Saisis un nom pour commencer la recherche.'}
+                title={query.trim().length === 1 ? 'Recherche trop courte' : query ? 'Aucun résultat' : 'Trouve tes contacts'}
+                description={query.trim().length === 1
+                  ? 'Saisis au moins 2 caractères du nom d’utilisateur.'
+                  : query
+                    ? 'Essaie un autre nom d’utilisateur.'
+                    : 'Saisis au moins 2 caractères du nom d’utilisateur.'}
               />
             )}
             renderItem={({ item }) => (

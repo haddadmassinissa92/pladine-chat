@@ -129,7 +129,19 @@ export default function SettingsScreen() {
       throw new Error('Identifiant Expo manquant : configure le projet EAS avant d’activer les notifications.');
     }
 
-    const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+    let token;
+    try {
+      token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+    } catch (requestError) {
+      const message = requestError?.message || '';
+      if (Platform.OS === 'android' && /FirebaseApp|googleServicesFile|Firebase Messaging/i.test(message)) {
+        throw new Error(
+          'Firebase Android n’est pas configuré pour cette application. Ajoute le fichier google-services.json du projet Firebase correspondant à com.pladichat.mobile, configure-le dans app.json et crée un nouveau build Android.',
+        );
+      }
+      throw requestError;
+    }
+
     await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
     try {
       await api.post('/users/push-subscribe-native', { token });

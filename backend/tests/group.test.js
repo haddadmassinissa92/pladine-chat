@@ -28,8 +28,7 @@ afterAll(async () => {
   await mongoServer.stop();
 });
 
-// Crée un créateur (connecté) et un second utilisateur à inviter comme membre,
-// et renvoie le cookie de session du créateur ainsi que l'id du second utilisateur
+// Crée un créateur et un second utilisateur, puis renvoie leurs sessions
 const createOwnerAndMember = async () => {
   const ownerRes = await request(app).post('/api/auth/signup').send({
     username: 'owner',
@@ -44,7 +43,11 @@ const createOwnerAndMember = async () => {
     password: 'password123',
   });
 
-  return { ownerCookie, memberId: memberRes.body._id };
+  return {
+    ownerCookie,
+    memberCookie: memberRes.headers['set-cookie'],
+    memberId: memberRes.body._id,
+  };
 };
 
 describe('POST /api/groups', () => {
@@ -56,7 +59,7 @@ describe('POST /api/groups', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('crée un groupe avec un nom et des membres valides', async () => {
+  it('crée un groupe et laisse les invités en attente de leur acceptation', async () => {
     const { ownerCookie, memberId } = await createOwnerAndMember();
 
     const res = await request(app)
@@ -66,9 +69,8 @@ describe('POST /api/groups', () => {
 
     expect(res.statusCode).toBe(201);
     expect(res.body.name).toBe('Les développeurs');
-    // Le créateur doit automatiquement faire partie des membres, en plus
-    // de la personne explicitement invitée
-    expect(res.body.members.length).toBe(2);
+    expect(res.body.members).toHaveLength(1);
+    expect(res.body.pendingInvites).toContain(memberId);
   });
 
   it('crée un groupe sans membres à inviter', async () => {
@@ -82,6 +84,66 @@ describe('POST /api/groups', () => {
     expect(res.statusCode).toBe(201);
     expect(res.body.members).toHaveLength(1);
     expect(res.body.pendingInvites).toHaveLength(0);
+  });
+
+  describe('invitations aux groupes', () => {
+    it('permet de consulter puis accepter une invitation', async () => {
+      const { ownerCookie, memberCookie, memberId } = await createOwnerAndMember();
+      const created = await request(app)
+        .post('/api/groups')
+        .set('Cookie', ownerCookie)
+        .send({ name: 'Groupe invité', members: [memberId] });
+
+      const pending = await request(app)
+        .get('/api/groups/invites/pending')
+        .set('Cookie', memberCookie);
+
+      expect(pending.statusCode).toBe(200);
+      expect(pending.body.invites).toEqual([
+        expect.objectContaining({
+          groupId: created.body._id,
+          groupName: 'Groupe invité',
+          memberCount: 1,
+        }),
+      ]);
+
+      const accepted = await request(app)
+        .put(`/api/groups/invites/${created.body._id}/respond`)
+        .set('Cookie', memberCookie)
+        .send({ accept: true });
+
+      expect(accepted.statusCode).toBe(200);
+      expect(accepted.body.group.members).toHaveLength(2);
+      expect(accepted.body.group.pendingInvites).toHaveLength(0);
+
+      const groups = await request(app)
+        .get('/api/groups')
+        .set('Cookie', memberCookie);
+      expect(groups.body).toHaveLength(1);
+    });
+
+    it('retire une invitation refusée sans ajouter le membre', async () => {
+      const { ownerCookie, memberCookie, memberId } = await createOwnerAndMember();
+      const created = await request(app)
+        .post('/api/groups')
+        .set('Cookie', ownerCookie)
+        .send({ name: 'Groupe refusé', members: [memberId] });
+
+      const declined = await request(app)
+        .put(`/api/groups/invites/${created.body._id}/respond`)
+        .set('Cookie', memberCookie)
+        .send({ accept: false });
+
+      expect(declined.statusCode).toBe(200);
+      expect(declined.body.group).toBeNull();
+
+      const [pending, groups] = await Promise.all([
+        request(app).get('/api/groups/invites/pending').set('Cookie', memberCookie),
+        request(app).get('/api/groups').set('Cookie', memberCookie),
+      ]);
+      expect(pending.body.invites).toHaveLength(0);
+      expect(groups.body).toHaveLength(0);
+    });
   });
 
   it('refuse un nom de groupe vide', async () => {

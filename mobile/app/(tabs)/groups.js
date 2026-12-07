@@ -5,9 +5,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { api, getErrorMessage } from '../../src/api/client';
 import { fetchAllContacts } from '../../src/api/contacts';
 import { ActionButton, Avatar, Card, EmptyState, Field, Heading, Notice, Page } from '../../src/components/ui';
+import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
 
 export default function GroupsScreen() {
+  const socket = useAuthStore((state) => state.socket);
   const c = useTheme();
   const router = useRouter();
   const [groups, setGroups] = useState([]);
@@ -39,7 +41,14 @@ export default function GroupsScreen() {
 
   useEffect(() => {
     refresh();
-  }, [refresh]);
+    if (!socket) return undefined;
+    socket.on('groupInviteReceived', refresh);
+    socket.on('groupUpdated', refresh);
+    return () => {
+      socket.off('groupInviteReceived', refresh);
+      socket.off('groupUpdated', refresh);
+    };
+  }, [refresh, socket]);
 
   const togglePerson = (id) => {
     setSelected((current) => current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]);
