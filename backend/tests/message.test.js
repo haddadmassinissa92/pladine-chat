@@ -58,6 +58,48 @@ const createSenderAndReceiver = async () => {
   };
 };
 
+describe('GET /api/users/push-vapid-public-key', () => {
+  it('renvoie uniquement la clé publique VAPID aux utilisateurs authentifiés', async () => {
+    const { senderCookie } = await createSenderAndReceiver();
+    const originalPublicKey = process.env.VAPID_PUBLIC_KEY;
+    const originalPrivateKey = process.env.VAPID_PRIVATE_KEY;
+    process.env.VAPID_PUBLIC_KEY = 'test-public-vapid-key';
+    process.env.VAPID_PRIVATE_KEY = 'test-private-vapid-key';
+
+    try {
+      const res = await request(app)
+        .get('/api/users/push-vapid-public-key')
+        .set('Cookie', senderCookie);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toEqual({ publicKey: 'test-public-vapid-key' });
+    } finally {
+      if (originalPublicKey === undefined) delete process.env.VAPID_PUBLIC_KEY;
+      else process.env.VAPID_PUBLIC_KEY = originalPublicKey;
+      if (originalPrivateKey === undefined) delete process.env.VAPID_PRIVATE_KEY;
+      else process.env.VAPID_PRIVATE_KEY = originalPrivateKey;
+    }
+  });
+
+  it('signale une configuration serveur incomplète', async () => {
+    const { senderCookie } = await createSenderAndReceiver();
+    const originalPrivateKey = process.env.VAPID_PRIVATE_KEY;
+    delete process.env.VAPID_PRIVATE_KEY;
+
+    try {
+      const res = await request(app)
+        .get('/api/users/push-vapid-public-key')
+        .set('Cookie', senderCookie);
+
+      expect(res.statusCode).toBe(503);
+      expect(res.body.message).toMatch(/pas configurées/);
+    } finally {
+      if (originalPrivateKey === undefined) delete process.env.VAPID_PRIVATE_KEY;
+      else process.env.VAPID_PRIVATE_KEY = originalPrivateKey;
+    }
+  });
+});
+
 describe('POST /api/messages/send/:id', () => {
   it('refuse une requête sans authentification', async () => {
     const res = await request(app)
@@ -114,6 +156,46 @@ describe('POST /api/messages/send/:id', () => {
         .send({ emoji: '👍' });
 
       expect(res.statusCode).toBe(403);
+    });
+
+    it('permet aux membres d’épingler un message et refuse les utilisateurs extérieurs', async () => {
+      const { senderCookie, senderId, receiverId } = await createSenderAndReceiver();
+      const outsiderRes = await request(app).post('/api/auth/signup').send({
+        username: 'outsider',
+        email: 'outsider@example.com',
+        password: 'password123',
+      });
+      const group = await Group.create({
+        name: 'Groupe privé',
+        members: [senderId, receiverId],
+        createdBy: senderId,
+      });
+      const message = await Message.create({
+        sender: senderId,
+        group: group._id,
+        text: 'Message à épingler',
+      });
+
+      const pinned = await request(app)
+        .put(`/api/messages/pin/${message._id}`)
+        .set('Cookie', senderCookie);
+
+      expect(pinned.statusCode).toBe(200);
+      expect(pinned.body.pinnedAt).toBeTruthy();
+      expect(pinned.body.pinnedBy._id).toBe(senderId);
+
+      const unpinned = await request(app)
+        .put(`/api/messages/pin/${message._id}`)
+        .set('Cookie', senderCookie);
+
+      expect(unpinned.statusCode).toBe(200);
+      expect(unpinned.body.pinnedAt).toBeNull();
+
+      const denied = await request(app)
+        .put(`/api/messages/pin/${message._id}`)
+        .set('Cookie', outsiderRes.headers['set-cookie']);
+
+      expect(denied.statusCode).toBe(403);
     });
   });
 
@@ -208,6 +290,26 @@ describe('POST /api/messages/send/:id', () => {
       .send({ text: '' });
 
     expect(res.statusCode).toBe(400);
+  });
+
+  it('transfère une image Cloudinary sans texte', async () => {
+    const { senderCookie, receiverId } = await createSenderAndReceiver();
+    const originalCloudName = process.env.CLOUDINARY_CLOUD_NAME;
+    process.env.CLOUDINARY_CLOUD_NAME = 'test-cloud';
+
+    try {
+      const res = await request(app)
+        .post(`/api/messages/send/${receiverId}`)
+        .set('Cookie', senderCookie)
+        .field('forwardedImage', 'https://res.cloudinary.com/test-cloud/image/upload/test.jpg');
+
+      expect(res.statusCode).toBe(201);
+      expect(res.body.image).toBe('https://res.cloudinary.com/test-cloud/image/upload/test.jpg');
+      expect(res.body.text).toBeFalsy();
+    } finally {
+      if (originalCloudName === undefined) delete process.env.CLOUDINARY_CLOUD_NAME;
+      else process.env.CLOUDINARY_CLOUD_NAME = originalCloudName;
+    }
   });
 
   it('refuse un texte trop long (plus de 2000 caractères)', async () => {

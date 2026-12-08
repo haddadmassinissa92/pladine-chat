@@ -476,18 +476,28 @@ export default function Sidebar() {
 
   const handleTogglePush = async () => {
     setPushLoading(true);
-    if (pushEnabled) {
-      const result = await unsubscribeFromPushNotifications();
-      if (result.success) setPushEnabled(false);
-    } else {
-      const result = await subscribeToPushNotifications();
-      if (result.success) {
-        setPushEnabled(true);
-      } else if (result.message) {
-        alert(result.message);
+    try {
+      if (pushEnabled) {
+        const result = await unsubscribeFromPushNotifications();
+        if (result.success) setPushEnabled(false);
+        else if (result.message) alert(result.message);
+      } else {
+        const result = await subscribeToPushNotifications();
+        if (result.success) {
+          setPushEnabled(true);
+        } else if (result.message) {
+          alert(result.message);
+        }
       }
+    } catch (error) {
+      alert(
+        error instanceof Error
+          ? error.message
+          : "Impossible de modifier les notifications push.",
+      );
+    } finally {
+      setPushLoading(false);
     }
-    setPushLoading(false);
   };
 
   // Découverte de groupes publics et demandes d'adhésion

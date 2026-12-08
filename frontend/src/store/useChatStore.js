@@ -373,6 +373,23 @@ export const useChatStore = create((set, get) => ({
     }
   },
 
+  togglePinMessage: async (messageId) => {
+    try {
+      const res = await axiosInstance.put(`/messages/pin/${messageId}`);
+      set({
+        messages: get().messages.map((message) =>
+          message._id === messageId ? res.data : message,
+        ),
+      });
+      return { success: true, message: res.data };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.response?.data?.message || "Erreur lors de l'épinglage.",
+      };
+    }
+  },
+
   // Récupère les tout derniers messages d'une conversation précise, sans
   // rien changer à la conversation actuellement ouverte (pas de sélection,
   // pas de "messages" écrasés) — utilisé pour la réponse rapide depuis la
@@ -636,6 +653,14 @@ export const useChatStore = create((set, get) => ({
         ),
       });
     });
+
+    socket.on("messagePinned", (updatedMessage) => {
+      set({
+        messages: get().messages.map((message) =>
+          message._id === updatedMessage._id ? updatedMessage : message,
+        ),
+      });
+    });
   },
 
   // déconnecter du message socket pour arrêter de recevoir les messages en temps réel
@@ -647,6 +672,7 @@ export const useChatStore = create((set, get) => ({
     socket?.off("messageDeleted");
     socket?.off("messageEdited");
     socket?.off("messageReaction");
+    socket?.off("messagePinned");
   },
 
   // boolean pour indiquer si l'utilisateur sélectionné est en train d'écrire un message

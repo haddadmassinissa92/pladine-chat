@@ -24,6 +24,7 @@ Next.js frontend for [PladiChat](https://pladichat-frontend.vercel.app), a real-
 - Contact/Group info panel (WhatsApp-style) with shared media gallery
 - Per-conversation and global custom wallpapers, dark mode
 - Contact blocking, avatar upload, password change, account deletion
+- Browser push notifications
 
 ### Tech stack
 
@@ -43,6 +44,7 @@ Create a `.env.local` file with:
 NEXT_PUBLIC_API_URL=http://localhost:5001/api
 ```
 (point it at your running backend — see the [backend repo](https://github.com/haddadmassinissa92/pladine-chat) to set that up).
+Web push notifications use the VAPID key pair configured on the backend (`VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`); the frontend fetches only the public key from the authenticated backend, so no VAPID key needs to be added to the frontend environment.
 
 ### Project structure
 
@@ -71,6 +73,7 @@ src/
 - Fiche contact/groupe façon WhatsApp avec galerie de médias partagés
 - Fonds d'écran personnalisés (par conversation et global), mode sombre
 - Blocage de contact, changement d'avatar, de mot de passe, suppression de compte
+- Notifications push dans le navigateur
 
 ### Stack technique
 
@@ -90,6 +93,7 @@ Crée un fichier `.env.local` avec :
 NEXT_PUBLIC_API_URL=http://localhost:5001/api
 ```
 (pointe vers ton backend en cours d'exécution — voir le [dépôt backend](https://github.com/haddadmassinissa92/pladine-chat) pour le configurer).
+Les notifications push Web utilisent la paire de clés VAPID configurée sur le backend (`VAPID_PUBLIC_KEY` et `VAPID_PRIVATE_KEY`). Le frontend récupère uniquement la clé publique auprès du backend authentifié : aucune clé VAPID n'est à ajouter à l'environnement frontend.
 
 ### Structure du projet
 

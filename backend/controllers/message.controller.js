@@ -491,6 +491,10 @@ exports.sendMessage = async (req, res) => {
       }
     }
 
+    if (!text?.trim() && !imageUrl && !audioUrl) {
+      return res.status(400).json({ message: "Un message doit contenir du texte ou une pièce jointe valide." });
+    }
+
     // Messages éphémères : si l'expéditeur a activé un minuteur pour cette
     // conversation précise (contact ou groupe), calcule la date
     // d'expiration à appliquer à CE message
@@ -847,6 +851,48 @@ exports.reactToMessage = async (req, res) => {
     res.status(200).json(message);
   } catch (error) {
     logger.error({ err: error }, "Erreur lors de l'ajout d'une réaction");
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+exports.togglePinMessage = async (req, res) => {
+  try {
+    const message = await Message.findById(req.params.id);
+    if (!message) {
+      return res.status(404).json({ message: "Message introuvable." });
+    }
+
+    const myId = req.user._id;
+    if (message.group) {
+      const group = await Group.findById(message.group).select("members");
+      const isMember = group?.members.some(
+        (memberId) => memberId.toString() === myId.toString(),
+      );
+      if (!isMember) {
+        return res.status(403).json({ message: "Action non autorisée." });
+      }
+    } else if (
+      message.sender.toString() !== myId.toString() &&
+      message.receiver?.toString() !== myId.toString()
+    ) {
+      return res.status(403).json({ message: "Action non autorisée." });
+    }
+
+    if (message.pinnedAt) {
+      message.pinnedAt = null;
+      message.pinnedBy = null;
+    } else {
+      message.pinnedAt = new Date();
+      message.pinnedBy = myId;
+    }
+
+    await message.save();
+    await message.populate("pinnedBy", "username");
+    await emitToMessageParticipants(message, "messagePinned", message);
+
+    res.status(200).json(message);
+  } catch (error) {
+    logger.error({ err: error }, "Erreur lors de l'épinglage d'un message");
     res.status(500).json({ message: "Erreur serveur." });
   }
 };

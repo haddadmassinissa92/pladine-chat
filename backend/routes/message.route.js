@@ -27,6 +27,7 @@ const {
     deleteConversation,
     editMessage,
     reactToMessage,
+    togglePinMessage,
     searchMessages,
     searchAllConversations,
     scheduleMessage,
@@ -99,7 +100,7 @@ const sendMessageValidation = [
     .isMongoId()
     .withMessage('Destinataire invalide.'),
   body('text').custom((value, { req }) => {
-    if (!value?.trim() && !req.file) {
+    if (!value?.trim() && !req.file && !req.body.forwardedImage && !req.body.forwardedAudio) {
       throw new Error('Un message doit contenir du texte ou une pièce jointe.');
     }
     return true;
@@ -155,6 +156,7 @@ router.delete('/scheduled/:id', protect, cancelScheduledMessage);
 router.put('/read/:id', protect, markMessagesAsRead);
 router.put('/:id', protect, editMessageValidation, validate, editMessage);
 router.put('/react/:id', protect, reactValidation, validate, reactToMessage);
+router.put('/pin/:id', protect, param('id').isMongoId().withMessage('Message invalide.'), validate, togglePinMessage);
 
 // Publication et exportation du routeur configuré pour 
 // l'injecter au sein de l'application Express principale

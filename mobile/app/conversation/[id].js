@@ -14,6 +14,7 @@ import {
 } from 'expo-audio';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, getErrorMessage } from '../../src/api/client';
+import { fetchAllContacts } from '../../src/api/contacts';
 import { Avatar, Card, Notice } from '../../src/components/ui';
 import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
@@ -87,6 +88,13 @@ export default function ConversationScreen() {
   const [selectedMessage, setSelectedMessage] = useState(null);
   const [messageActionPosition, setMessageActionPosition] = useState(null);
   const [showMoreReactions, setShowMoreReactions] = useState(false);
+  const [showMessageMenu, setShowMessageMenu] = useState(false);
+  const [forwardVisible, setForwardVisible] = useState(false);
+  const [forwardTargets, setForwardTargets] = useState({ contacts: [], groups: [] });
+  const [forwardSearch, setForwardSearch] = useState('');
+  const [forwardError, setForwardError] = useState('');
+  const [forwarding, setForwarding] = useState(false);
+  const [forwardedToId, setForwardedToId] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState(null);
@@ -96,6 +104,7 @@ export default function ConversationScreen() {
   const [reportVisible, setReportVisible] = useState(false);
   const [reportReason, setReportReason] = useState('');
   const [reportDetails, setReportDetails] = useState('');
+  const [reportTargetId, setReportTargetId] = useState(null);
   const [reportBusy, setReportBusy] = useState(false);
   const [typing, setTyping] = useState('');
   const [busy, setBusy] = useState(true);
@@ -226,6 +235,9 @@ export default function ConversationScreen() {
     const onMessageReaction = ({ messageId, reactions }) => {
       setMessages((current) => current.map((item) => item._id === messageId ? { ...item, reactions } : item));
     };
+    const onMessagePinned = (message) => {
+      setMessages((current) => current.map((item) => item._id === message._id ? message : item));
+    };
     const onConversationCleared = (data) => {
       if ((isGroup && data.groupId === id) || (!isGroup && data.senderId === id)) {
         setMessages([]);
@@ -235,6 +247,7 @@ export default function ConversationScreen() {
     socket.on('messageEdited', onMessageEdited);
     socket.on('messageDeleted', onMessageDeleted);
     socket.on('messageReaction', onMessageReaction);
+    socket.on('messagePinned', onMessagePinned);
     socket.on('conversationCleared', onConversationCleared);
     socket.on('userTyping', onTyping);
     socket.on('groupUserTyping', onTyping);
@@ -245,6 +258,7 @@ export default function ConversationScreen() {
       socket.off('messageEdited', onMessageEdited);
       socket.off('messageDeleted', onMessageDeleted);
       socket.off('messageReaction', onMessageReaction);
+      socket.off('messagePinned', onMessagePinned);
       socket.off('conversationCleared', onConversationCleared);
       socket.off('userTyping', onTyping);
       socket.off('groupUserTyping', onTyping);
@@ -372,7 +386,7 @@ export default function ConversationScreen() {
         ? { ...item, reactions: response.data.reactions }
         : item));
     } catch (requestError) {
-      setError(getErrorMessage(requestError));
+      Alert.alert('Erreur', getErrorMessage(requestError));
     }
   };
 
@@ -459,6 +473,64 @@ export default function ConversationScreen() {
   const closeMessageActions = () => {
     setSelectedMessage(null);
     setShowMoreReactions(false);
+    setShowMessageMenu(false);
+  };
+
+  const toggleMessagePin = async (message) => {
+    try {
+      const response = await api.put(`/messages/pin/${message._id}`);
+      setMessages((current) => current.map((item) => item._id === message._id ? response.data : item));
+      closeMessageActions();
+    } catch (requestError) {
+      Alert.alert('Erreur', getErrorMessage(requestError));
+    }
+  };
+
+  const reportMessage = (message) => {
+    const senderId = idOf(message.sender);
+    if (!senderId || senderId === user?._id) return;
+    setReportTargetId(senderId);
+    setReportReason('');
+    setReportDetails(`Message signalé (${message._id}). ${(message.text || 'Pièce jointe').slice(0, 350)}`);
+    closeMessageActions();
+    setReportVisible(true);
+  };
+
+  const openForwardMessage = async () => {
+    if (!selectedMessage) return;
+    setForwardError('');
+    try {
+      const [contacts, groupsResponse] = await Promise.all([
+        fetchAllContacts(),
+        api.get('/groups'),
+      ]);
+      setForwardTargets({ contacts, groups: groupsResponse.data || [] });
+      setForwardSearch('');
+      setForwardedToId(null);
+      setForwardVisible(true);
+      setShowMessageMenu(false);
+    } catch (requestError) {
+      Alert.alert('Erreur', getErrorMessage(requestError));
+    }
+  };
+
+  const forwardSelectedMessage = async (target, isTargetGroup) => {
+    if (!selectedMessage || forwarding) return;
+    setForwarding(true);
+    setForwardError('');
+    try {
+      const form = new FormData();
+      if (selectedMessage.text) form.append('text', selectedMessage.text);
+      if (selectedMessage.image) form.append('forwardedImage', selectedMessage.image);
+      if (selectedMessage.audio) form.append('forwardedAudio', selectedMessage.audio);
+      if (isTargetGroup) form.append('groupId', target._id);
+      await api.post(`/messages/send/${target._id}`, form);
+      setForwardedToId(target._id);
+    } catch (requestError) {
+      setForwardError(getErrorMessage(requestError));
+    } finally {
+      setForwarding(false);
+    }
   };
 
   const toggleBlock = async () => {
@@ -477,6 +549,7 @@ export default function ConversationScreen() {
       {
         text: 'Signaler',
         onPress: () => {
+          setReportTargetId(null);
           setReportReason('');
           setReportDetails('');
           setReportVisible(true);
@@ -497,13 +570,14 @@ export default function ConversationScreen() {
     setError('');
     setSuccessNotice('');
     try {
-      await api.post(`/users/report/${id}`, {
+      await api.post(`/users/report/${reportTargetId || id}`, {
         reason: reportReason,
         details: reportDetails.trim(),
       });
       setReportVisible(false);
       setReportReason('');
       setReportDetails('');
+      setReportTargetId(null);
       setSuccessNotice('Merci. Ton signalement a été transmis pour examen.');
     } catch (requestError) {
       setError(getErrorMessage(requestError));
@@ -535,6 +609,12 @@ export default function ConversationScreen() {
         style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '84%', marginVertical: 4 }}
       >
         <Card style={{ padding: 11, backgroundColor: mine ? c.primary : c.surface, borderColor: highlightedMessageId === item._id ? c.brand : mine ? c.primary : c.border, borderWidth: highlightedMessageId === item._id ? 2 : 1 }}>
+          {item.pinnedAt ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 5 }}>
+              <Ionicons name="pin" size={12} color={mine ? c.onPrimary : c.primary} />
+              <Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700' }}>Épinglé</Text>
+            </View>
+          ) : null}
           {isGroup && !mine ? <Text style={{ color: c.primary, fontSize: 12, fontWeight: '700', marginBottom: 4 }}>{item.sender?.username || 'Membre'}</Text> : null}
           {item.replyTo ? (
             <View style={{ borderLeftWidth: 3, borderLeftColor: mine ? c.onPrimary : c.primary, paddingLeft: 8, marginBottom: 7 }}>
@@ -877,6 +957,15 @@ export default function ConversationScreen() {
                   <Ionicons name="return-up-back" size={23} color={c.primary} />
                   <Text style={{ color: c.text, fontSize: 12 }}>Répondre</Text>
                 </Pressable>
+                <Pressable
+                  onPress={() => setShowMessageMenu((shown) => !shown)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Plus d'actions sur le message"
+                  style={{ flex: 1, alignItems: 'center', gap: 5 }}
+                >
+                  <Ionicons name="ellipsis-horizontal" size={23} color={c.primary} />
+                  <Text style={{ color: c.text, fontSize: 12 }}>Plus</Text>
+                </Pressable>
                 {idOf(selectedMessage.sender) === user?._id && selectedMessage.text ? (
                   <Pressable
                     onPress={() => beginEdit(selectedMessage)}
@@ -902,8 +991,93 @@ export default function ConversationScreen() {
                   </Pressable>
                 ) : null}
               </View>
+              {showMessageMenu ? (
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: 12,
+                    right: 12,
+                    bottom: 86 + insets.bottom,
+                    padding: 8,
+                    borderRadius: 16,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                    backgroundColor: c.surface,
+                    elevation: 14,
+                  }}
+                >
+                  <Pressable onPress={openForwardMessage} style={{ paddingVertical: 11, paddingHorizontal: 10 }}>
+                    <Text style={{ color: c.text }}>Transférer</Text>
+                  </Pressable>
+                  <Pressable onPress={() => toggleMessagePin(selectedMessage)} style={{ paddingVertical: 11, paddingHorizontal: 10 }}>
+                    <Text style={{ color: c.text }}>{selectedMessage.pinnedAt ? 'Désépingler' : 'Épingler'}</Text>
+                  </Pressable>
+                  {idOf(selectedMessage.sender) !== user?._id ? (
+                    <Pressable onPress={() => reportMessage(selectedMessage)} style={{ paddingVertical: 11, paddingHorizontal: 10 }}>
+                      <Text style={{ color: c.danger }}>Signaler</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
             </>
           ) : null}
+        </View>
+      </Modal>
+      <Modal
+        visible={forwardVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setForwardVisible(false)}
+      >
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' }}>
+          <View style={{ maxHeight: '75%', padding: 16, paddingBottom: Math.max(insets.bottom, 16), borderTopLeftRadius: 22, borderTopRightRadius: 22, backgroundColor: c.surface }}>
+            <Text accessibilityRole="header" style={{ color: c.text, fontSize: 18, fontWeight: '800', marginBottom: 12 }}>Transférer vers...</Text>
+            <TextInput
+              value={forwardSearch}
+              onChangeText={setForwardSearch}
+              placeholder="Rechercher un contact ou un groupe"
+              placeholderTextColor={c.muted}
+              accessibilityLabel="Rechercher un destinataire"
+              style={{ borderWidth: 1, borderColor: c.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, color: c.text, marginBottom: 10 }}
+            />
+            {forwardError ? <Text accessibilityRole="alert" style={{ color: c.danger, marginBottom: 8 }}>{forwardError}</Text> : null}
+            <FlatList
+              data={[
+                ...forwardTargets.contacts
+                  .filter((target) => target.username?.toLowerCase().includes(forwardSearch.trim().toLowerCase()))
+                  .map((target) => ({ ...target, targetGroup: false })),
+                ...forwardTargets.groups
+                  .filter((target) => target.name?.toLowerCase().includes(forwardSearch.trim().toLowerCase()))
+                  .map((target) => ({ ...target, targetGroup: true })),
+              ]}
+              keyExtractor={(item) => `${item.targetGroup ? 'group' : 'user'}-${item._id}`}
+              renderItem={({ item }) => {
+                const label = item.targetGroup ? item.name : item.username;
+                return (
+                  <Pressable
+                    onPress={() => forwardSelectedMessage(item, item.targetGroup)}
+                    disabled={forwarding || forwardedToId === item._id}
+                    accessibilityRole="button"
+                    style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: 6, gap: 10 }}
+                  >
+                    <Avatar name={label} group={item.targetGroup} image={item.avatar} size={36} />
+                    <Text numberOfLines={1} style={{ flex: 1, color: c.text }}>{label}</Text>
+                    {forwardedToId === item._id ? <Ionicons name="checkmark-circle" size={20} color={c.primary} /> : null}
+                  </Pressable>
+                );
+              }}
+              ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', padding: 18 }}>Aucun destinataire trouvé.</Text>}
+            />
+            <Pressable
+              onPress={() => {
+                setForwardVisible(false);
+                if (forwardedToId) closeMessageActions();
+              }}
+              style={{ alignItems: 'center', padding: 12 }}
+            >
+              <Text style={{ color: c.primary, fontWeight: '700' }}>{forwardedToId ? 'Terminé' : 'Annuler'}</Text>
+            </Pressable>
+          </View>
         </View>
       </Modal>
       <Modal
@@ -911,13 +1085,20 @@ export default function ConversationScreen() {
         transparent
         animationType="fade"
         onRequestClose={() => {
-          if (!reportBusy) setReportVisible(false);
+          if (!reportBusy) {
+            setReportVisible(false);
+            setReportTargetId(null);
+          }
         }}
       >
         <View style={{ flex: 1, justifyContent: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.55)' }}>
           <View style={{ padding: 18, borderRadius: 20, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, gap: 14 }}>
-            <Text accessibilityRole="header" style={{ color: c.text, fontSize: 19, fontWeight: '800' }}>Signaler ce contact</Text>
-            <Text style={{ color: c.muted, lineHeight: 20 }}>Choisis le motif. Ton signalement sera transmis pour examen.</Text>
+            <Text accessibilityRole="header" style={{ color: c.text, fontSize: 19, fontWeight: '800' }}>
+              {reportTargetId ? 'Signaler ce message' : 'Signaler ce contact'}
+            </Text>
+            <Text style={{ color: c.muted, lineHeight: 20 }}>
+              {reportTargetId ? 'Le message et son auteur seront transmis pour examen.' : 'Choisis le motif. Ton signalement sera transmis pour examen.'}
+            </Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {reportReasons.map((reason) => (
                 <Pressable
@@ -951,7 +1132,10 @@ export default function ConversationScreen() {
             />
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
               <Pressable
-                onPress={() => setReportVisible(false)}
+                onPress={() => {
+                  setReportVisible(false);
+                  setReportTargetId(null);
+                }}
                 disabled={reportBusy}
                 accessibilityRole="button"
                 style={{ paddingHorizontal: 12, paddingVertical: 10 }}

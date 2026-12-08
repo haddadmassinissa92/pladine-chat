@@ -22,6 +22,7 @@ const {
   deleteAccount,
   toggleBlockUser,
   reportUser,
+  getWebPushPublicKey,
   subscribeToPush,
   unsubscribeFromPush,
   subscribeToMobilePush,
@@ -197,6 +198,7 @@ router.post(
   validate,
   subscribeToPush,
 );
+router.get('/push-vapid-public-key', protect, getWebPushPublicKey);
 router.post('/push-unsubscribe', protect, unsubscribeFromPush);
 router.post('/push-subscribe-native', protect, mobilePushTokenValidation, validate, subscribeToMobilePush);
 router.post('/push-unsubscribe-native', protect, mobilePushTokenValidation, validate, unsubscribeFromMobilePush);

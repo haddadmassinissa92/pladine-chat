@@ -720,6 +720,17 @@ exports.subscribeToPush = async (req, res) => {
 
 // Supprime la souscription push de l'appareil/navigateur actuel (l'utilisateur
 // a désactivé les notifications)
+exports.getWebPushPublicKey = async (_req, res) => {
+  const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey } = process.env;
+  if (!publicKey || !privateKey) {
+    return res.status(503).json({
+      message: "Les notifications push Web ne sont pas configurées sur le serveur.",
+    });
+  }
+
+  res.status(200).json({ publicKey });
+};
+
 exports.unsubscribeFromPush = async (req, res) => {
   try {
     const { endpoint } = req.body;

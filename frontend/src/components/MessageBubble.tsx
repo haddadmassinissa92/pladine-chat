@@ -7,7 +7,8 @@ import { useChatStore } from "@/store/useChatStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import EmojiPicker from "./EmojiPicker";
 import Avatar from "./Avatar";
-import { SmilePlus, Plus, X, Check, CheckCheck, Forward } from "lucide-react";
+import { SmilePlus, Plus, X, Check, CheckCheck, Forward, Reply, MoreHorizontal, Pin, Flag } from "lucide-react";
+import { axiosInstance } from "@/lib/axios";
 
 // Type volontairement souple : couvre à la fois la forme d'un contact
 // ({_id, username, avatar}) et celle d'un groupe ({_id, name}), pour la
@@ -39,6 +40,8 @@ type Message = {
   edited?: boolean;
   editHistory?: { text: string; editedAt: string }[];
   reactions?: Reaction[];
+  pinnedAt?: string | null;
+  pinnedBy?: string | { _id: string; username: string } | null;
   linkPreview?: {
     url: string;
     title: string;
@@ -99,6 +102,11 @@ export default function MessageBubble({
   const [isTextExpanded, setIsTextExpanded] = useState(false);
   const [showForwardModal, setShowForwardModal] = useState(false);
   const [showEditHistory, setShowEditHistory] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [reportReason, setReportReason] = useState("other");
+  const [reportDetails, setReportDetails] = useState("");
+  const [reportError, setReportError] = useState("");
+  const [reporting, setReporting] = useState(false);
   const [forwardSearch, setForwardSearch] = useState("");
   const [forwardedToId, setForwardedToId] = useState<string | null>(null);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,6 +136,7 @@ export default function MessageBubble({
     setReplyingTo,
     reactToMessage,
     forwardMessage,
+    togglePinMessage,
     users,
     groups,
   } = useChatStore();
@@ -164,6 +173,43 @@ export default function MessageBubble({
   const handleReply = () => {
     setReplyingTo(msg);
     setShowMenu(false);
+  };
+
+  const handlePin = async () => {
+    const result = await togglePinMessage(msg._id);
+    if (!result.success) {
+      window.alert(result.message);
+      return;
+    }
+    setShowMenu(false);
+  };
+
+  const submitReport = async () => {
+    if (reporting) return;
+    setReporting(true);
+    setReportError("");
+    try {
+      const senderId = msg.sender;
+      await axiosInstance.post(`/users/report/${senderId}`, {
+        reason: reportReason,
+        details: [
+          `Message signalé (${msg._id}).`,
+          msg.text ? `Contenu : ${msg.text.slice(0, 300)}` : "Le message contient une pièce jointe.",
+          reportDetails.trim(),
+        ].filter(Boolean).join(" ").slice(0, 500),
+      });
+      setShowReportModal(false);
+      setReportDetails("");
+      setShowMenu(false);
+      window.alert("Merci. Ton signalement a été transmis pour examen.");
+    } catch (error) {
+      setReportError(
+        (error as { response?: { data?: { message?: string } } }).response?.data?.message ||
+          "Impossible d'envoyer le signalement. Réessaie.",
+      );
+    } finally {
+      setReporting(false);
+    }
   };
 
   const handleEditSave = () => {
@@ -240,6 +286,12 @@ export default function MessageBubble({
             {msg.replyTo && (
               <div className="text-xs opacity-70 border-l-2 pl-2 mb-1 italic truncate">
                 {msg.replyTo.text}
+              </div>
+            )}
+            {msg.pinnedAt && (
+              <div className="mb-1 flex items-center gap-1 text-[11px] opacity-75">
+                <Pin size={12} />
+                <span>Épinglé</span>
               </div>
             )}
             {msg.image && (
@@ -364,13 +416,30 @@ export default function MessageBubble({
 
         {/* Bouton discret pour réagir, visible au survol (desktop) */}
         {!isEditing && (
-          <div className="relative">
+          <div className="relative flex items-center gap-0.5">
+            <button
+              onClick={handleReply}
+              className="opacity-0 group-hover:opacity-100 transition p-1 text-zinc-500 hover:text-accent-600"
+              aria-label="Répondre au message"
+              title="Répondre"
+            >
+              <Reply size={16} strokeWidth={2} />
+            </button>
             <button
               onClick={() => setShowReactionPicker(!showReactionPicker)}
-              className="opacity-0 group-hover:opacity-100 transition px-1 self-center text-zinc-500 hover:text-accent-600"
+              className="opacity-0 group-hover:opacity-100 transition p-1 text-zinc-500 hover:text-accent-600"
               aria-label="Réagir"
+              title="Réagir"
             >
               <SmilePlus size={16} strokeWidth={2} />
+            </button>
+            <button
+              onClick={() => setShowMenu((open) => !open)}
+              className="opacity-0 group-hover:opacity-100 transition p-1 text-zinc-500 hover:text-accent-600"
+              aria-label="Plus d'actions"
+              title="Plus d'actions"
+            >
+              <MoreHorizontal size={17} strokeWidth={2} />
             </button>
 
             {showReactionPicker && (
@@ -541,6 +610,26 @@ export default function MessageBubble({
               <Forward size={15} strokeWidth={2} />
               Transférer
             </button>
+            <button
+              onClick={handlePin}
+              className="w-full flex items-center gap-2 text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            >
+              <Pin size={15} strokeWidth={2} />
+              {msg.pinnedAt ? "Désépingler" : "Épingler"}
+            </button>
+            {!isMine && (
+              <button
+                onClick={() => {
+                  setShowMenu(false);
+                  setReportError("");
+                  setShowReportModal(true);
+                }}
+                className="w-full flex items-center gap-2 text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                <Flag size={15} strokeWidth={2} />
+                Signaler
+              </button>
+            )}
             {isMine && (
               <>
                 <button
@@ -562,6 +651,56 @@ export default function MessageBubble({
             )}
           </div>
         </>
+      )}
+
+      {/* Modale : historique des versions précédentes d'un message modifié */}
+      {showReportModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => !reporting && setShowReportModal(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-zinc-900 p-4"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 className="font-bold mb-2">Signaler ce message</h3>
+            <p className="text-sm text-zinc-500 mb-3">Le signalement inclura le message et son auteur pour examen.</p>
+            <select
+              value={reportReason}
+              onChange={(event) => setReportReason(event.target.value)}
+              className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm mb-3"
+            >
+              <option value="harassment">Harcèlement</option>
+              <option value="spam">Spam</option>
+              <option value="inappropriate">Contenu inapproprié</option>
+              <option value="other">Autre</option>
+            </select>
+            <textarea
+              value={reportDetails}
+              onChange={(event) => setReportDetails(event.target.value)}
+              maxLength={150}
+              placeholder="Détails facultatifs"
+              className="w-full min-h-20 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+            />
+            {reportError && <p role="alert" className="mt-2 text-sm text-red-600">{reportError}</p>}
+            <div className="flex gap-2 mt-4">
+              <button
+                onClick={() => setShowReportModal(false)}
+                disabled={reporting}
+                className="flex-1 rounded-lg border border-zinc-300 dark:border-zinc-700 py-2 text-sm"
+              >
+                Annuler
+              </button>
+              <button
+                onClick={submitReport}
+                disabled={reporting}
+                className="flex-1 rounded-lg bg-accent-600 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {reporting ? "Envoi..." : "Envoyer"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modale : historique des versions précédentes d'un message modifié */}

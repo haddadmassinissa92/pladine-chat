@@ -79,6 +79,17 @@ const messageSchema = new mongoose.Schema(
       },
     ],
 
+    pinnedAt: {
+      type: Date,
+      default: null,
+    },
+
+    pinnedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+
     // Métadonnées extraites pour l'aperçu visuel d'un lien web.
     linkPreview: {
       url: String,
