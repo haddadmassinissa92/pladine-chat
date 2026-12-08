@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import EmojiPicker, { fr } from 'rn-emoji-keyboard';
 import * as ImagePicker from 'expo-image-picker';
 import {
   AudioModule,
@@ -22,11 +23,6 @@ import { useTheme } from '../../src/theme';
 const idOf = (value) => (typeof value === 'string' ? value : value?._id);
 const MAX_VOICE_DURATION_MS = 2 * 60 * 1000;
 const QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
-const MORE_REACTIONS = [
-  '🙏', '🎉', '😍', '🔥', '✅', '👏', '🥰', '😭', '💯', '🤔', '🙌', '😎',
-  '😴', '😅', '😆', '😘', '🤩', '😬', '👀', '🤝', '🥳', '💔', '💪', '🙃',
-  '😇', '😋', '🤗', '🤣',
-];
 const reportReasons = [
   { value: 'harassment', label: 'Harcèlement' },
   { value: 'spam', label: 'Spam' },
@@ -74,6 +70,7 @@ export default function ConversationScreen() {
   const recorderState = useAudioRecorderState(audioRecorder);
   const listRef = useRef(null);
   const typingTimer = useRef(null);
+  const emojiPickerTransitionTimer = useRef(null);
   const autoStopTriggered = useRef(false);
   const skipAutoScroll = useRef(false);
   const [messages, setMessages] = useState([]);
@@ -87,7 +84,7 @@ export default function ConversationScreen() {
   const [editingMessage, setEditingMessage] = useState(null);
   const [selectedMessage, setSelectedMessage] = useState(null);
   const [messageActionPosition, setMessageActionPosition] = useState(null);
-  const [showMoreReactions, setShowMoreReactions] = useState(false);
+  const [emojiPickerMessage, setEmojiPickerMessage] = useState(null);
   const [showMessageMenu, setShowMessageMenu] = useState(false);
   const [forwardVisible, setForwardVisible] = useState(false);
   const [forwardTargets, setForwardTargets] = useState({ contacts: [], groups: [] });
@@ -188,6 +185,8 @@ export default function ConversationScreen() {
         .catch((recordError) => console.error('Unable to stop the voice recording.', recordError));
     }
   }, [audioRecorder]);
+
+  useEffect(() => () => clearTimeout(emojiPickerTransitionTimer.current), []);
 
   useEffect(() => {
     if (isGroup) return undefined;
@@ -379,7 +378,6 @@ export default function ConversationScreen() {
 
   const reactToMessage = async (message, emoji) => {
     setSelectedMessage(null);
-    setShowMoreReactions(false);
     try {
       const response = await api.put(`/messages/react/${message._id}`, { emoji });
       setMessages((current) => current.map((item) => item._id === message._id
@@ -457,7 +455,6 @@ export default function ConversationScreen() {
     setReplyTo(message);
     setEditingMessage(null);
     setSelectedMessage(null);
-    setShowMoreReactions(false);
   };
 
   const beginEdit = (message) => {
@@ -467,13 +464,27 @@ export default function ConversationScreen() {
     setAudioAttachment(null);
     setText(message.text || '');
     setSelectedMessage(null);
-    setShowMoreReactions(false);
   };
 
   const closeMessageActions = () => {
     setSelectedMessage(null);
-    setShowMoreReactions(false);
     setShowMessageMenu(false);
+  };
+
+  const openMessageEmojiPicker = () => {
+    if (!selectedMessage) return;
+    const message = selectedMessage;
+    closeMessageActions();
+    clearTimeout(emojiPickerTransitionTimer.current);
+    emojiPickerTransitionTimer.current = setTimeout(() => {
+      setEmojiPickerMessage(message);
+    }, 250);
+  };
+
+  const handleMessageEmojiSelected = ({ emoji }) => {
+    const message = emojiPickerMessage;
+    setEmojiPickerMessage(null);
+    if (message) reactToMessage(message, emoji);
   };
 
   const toggleMessagePin = async (message) => {
@@ -861,7 +872,7 @@ export default function ConversationScreen() {
                   )),
                   top: Math.max(48, Math.min(
                     (messageActionPosition?.y || screenHeight / 2) - 56,
-                    screenHeight - (showMoreReactions ? 94 + insets.bottom + 280 : 190),
+                    screenHeight - 190,
                   )),
                   width: Math.min(screenWidth - 24, 360),
                   padding: 6,
@@ -891,47 +902,14 @@ export default function ConversationScreen() {
                   </Pressable>
                 ))}
                 <Pressable
-                  onPress={() => setShowMoreReactions((shown) => !shown)}
+                  onPress={openMessageEmojiPicker}
                   accessibilityRole="button"
-                  accessibilityLabel="Plus de réactions"
-                  accessibilityState={{ expanded: showMoreReactions }}
+                  accessibilityLabel="Choisir parmi tous les emojis"
                   style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: c.accent }}
                 >
-                  <Ionicons name={showMoreReactions ? 'close' : 'add'} size={25} color={c.primary} />
+                  <Ionicons name="add" size={25} color={c.primary} />
                 </Pressable>
               </View>
-              {showMoreReactions ? (
-                <View
-                  style={{
-                    position: 'absolute',
-                    left: 12,
-                    right: 12,
-                    bottom: 94 + insets.bottom,
-                    padding: 12,
-                    borderRadius: 20,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                    backgroundColor: c.surface,
-                    flexDirection: 'row',
-                    flexWrap: 'wrap',
-                    justifyContent: 'space-between',
-                    gap: 4,
-                    elevation: 10,
-                  }}
-                >
-                  {MORE_REACTIONS.map((emoji) => (
-                    <Pressable
-                      key={emoji}
-                      onPress={() => reactToMessage(selectedMessage, emoji)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Réagir ${emoji}`}
-                      style={{ width: '13%', minHeight: 40, alignItems: 'center', justifyContent: 'center' }}
-                    >
-                      <Text style={{ fontSize: 25 }}>{emoji}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              ) : null}
               <View
                 style={{
                   position: 'absolute',
@@ -1156,6 +1134,34 @@ export default function ConversationScreen() {
           </View>
         </View>
       </Modal>
+      <EmojiPicker
+        open={Boolean(emojiPickerMessage)}
+        onClose={() => setEmojiPickerMessage(null)}
+        onEmojiSelected={handleMessageEmojiSelected}
+        translation={fr}
+        enableSearchBar
+        enableRecentlyUsed
+        defaultHeight="75%"
+        expandedHeight="92%"
+        theme={{
+          backdrop: 'rgba(0,0,0,0.55)',
+          container: c.surface,
+          header: c.text,
+          knob: c.border,
+          category: {
+            icon: c.muted,
+            iconActive: c.primary,
+            container: c.bg,
+            containerActive: c.accent,
+          },
+          search: {
+            text: c.text,
+            placeholder: c.muted,
+            icon: c.muted,
+            background: c.bg,
+          },
+        }}
+      />
     </SafeAreaView>
   );
 }

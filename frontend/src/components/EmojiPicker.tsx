@@ -84,9 +84,11 @@ const EMOJI_CATEGORIES: { label: string; emojis: string[] }[] = [
 export default function EmojiPicker({
   onSelect,
   fullWidth = false,
+  maxGridHeight,
 }: {
   onSelect: (emoji: string) => void;
   fullWidth?: boolean;
+  maxGridHeight?: number;
 }) {
   const [activeCategory, setActiveCategory] = useState(0);
 
@@ -119,8 +121,9 @@ export default function EmojiPicker({
       {/* Grille des emojis de la catégorie active, avec la scrollbar fine commune à l'app */}
       <div
         className={`custom-scrollbar grid grid-cols-8 gap-0.5 p-2 overflow-y-auto ${
-          fullWidth ? "max-h-64" : "max-h-52"
+          fullWidth ? "max-h-64" : maxGridHeight === undefined ? "max-h-52" : ""
         }`}
+        style={maxGridHeight === undefined ? undefined : { maxHeight: maxGridHeight }}
       >
         {EMOJI_CATEGORIES[activeCategory].emojis.map((emoji) => (
           <button

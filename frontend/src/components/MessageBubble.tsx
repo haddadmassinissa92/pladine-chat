@@ -1,7 +1,8 @@
 "use client";
 
 // Import des hooks React et des composants nécessaires
-import { useState, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Image from "next/image";
 import { useChatStore } from "@/store/useChatStore";
 import { useAuthStore } from "@/store/useAuthStore";
@@ -99,6 +100,13 @@ export default function MessageBubble({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [showFullEmojiPicker, setShowFullEmojiPicker] = useState(false);
+  const [emojiPickerPosition, setEmojiPickerPosition] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    maxGridHeight: number;
+    viewport: { top: number; left: number; width: number; height: number };
+  } | null>(null);
   const [isTextExpanded, setIsTextExpanded] = useState(false);
   const [showForwardModal, setShowForwardModal] = useState(false);
   const [showEditHistory, setShowEditHistory] = useState(false);
@@ -110,6 +118,7 @@ export default function MessageBubble({
   const [forwardSearch, setForwardSearch] = useState("");
   const [forwardedToId, setForwardedToId] = useState<string | null>(null);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const emojiPickerScrollContainer = useRef<HTMLElement | null>(null);
 
   // Vitesse de lecture du message vocal : cycle 1x → 1.5x → 2x → 1x,
   // comme sur WhatsApp
@@ -159,6 +168,65 @@ export default function MessageBubble({
     navigator.clipboard.writeText(msg.text);
     setShowMenu(false);
   };
+
+  const closeFullEmojiPicker = () => {
+    setShowFullEmojiPicker(false);
+    setEmojiPickerPosition(null);
+  };
+
+  const openFullEmojiPicker = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const anchor = event.currentTarget.getBoundingClientRect();
+    const scrollContainer = event.currentTarget.closest<HTMLElement>(".overflow-y-auto");
+    emojiPickerScrollContainer.current = scrollContainer;
+    const bounds = scrollContainer?.getBoundingClientRect();
+    const viewport = {
+      top: bounds?.top ?? 0,
+      left: bounds?.left ?? 0,
+      width: bounds?.width ?? window.innerWidth,
+      height: bounds?.height ?? window.innerHeight,
+    };
+    const right = viewport.left + viewport.width;
+    const bottom = viewport.top + viewport.height;
+    const width = Math.min(288, window.innerWidth - 16, viewport.width - 16);
+    const maxPanelHeight = Math.min(460, viewport.height - 16);
+    const spaceAbove = Math.max(0, anchor.top - viewport.top - 8);
+    const spaceBelow = Math.max(0, bottom - anchor.bottom - 8);
+    const placeAbove = spaceAbove >= Math.min(360, maxPanelHeight) || spaceAbove >= spaceBelow;
+    const availableHeight = Math.min(maxPanelHeight, placeAbove ? spaceAbove : spaceBelow);
+    const centeredLeft = anchor.left + anchor.width / 2 - width / 2;
+    const left = Math.max(
+      viewport.left + 8,
+      Math.min(centeredLeft, right - width - 8),
+    );
+    const top = placeAbove
+      ? anchor.top - availableHeight - 8
+      : anchor.bottom + 8;
+
+    setShowReactionPicker(false);
+    setShowMenu(false);
+    setEmojiPickerPosition({
+      left,
+      top,
+      width,
+      maxGridHeight: Math.max(64, availableHeight - 56),
+      viewport,
+    });
+    setShowFullEmojiPicker(true);
+  };
+
+  useEffect(() => {
+    if (!showFullEmojiPicker) return undefined;
+
+    const closeOnLayoutChange = () => closeFullEmojiPicker();
+    const scrollContainer = emojiPickerScrollContainer.current;
+    scrollContainer?.addEventListener("scroll", closeOnLayoutChange, { passive: true });
+    window.addEventListener("resize", closeOnLayoutChange);
+
+    return () => {
+      scrollContainer?.removeEventListener("scroll", closeOnLayoutChange);
+      window.removeEventListener("resize", closeOnLayoutChange);
+    };
+  }, [showFullEmojiPicker]);
 
   const handleDeleteClick = () => {
     setShowMenu(false);
@@ -226,6 +294,7 @@ export default function MessageBubble({
     reactToMessage(msg._id, emoji);
     setShowReactionPicker(false);
     setShowMenu(false);
+    closeFullEmojiPicker();
   };
 
   // Regroupe les réactions par emoji avec leur nombre
@@ -463,10 +532,7 @@ export default function MessageBubble({
                     </button>
                   ))}
                   <button
-                    onClick={() => {
-                      setShowReactionPicker(false);
-                      setShowFullEmojiPicker(true);
-                    }}
+                    onClick={openFullEmojiPicker}
                     className="text-zinc-400 hover:text-zinc-600 px-1"
                     aria-label="Plus d'emojis"
                   >
@@ -476,21 +542,6 @@ export default function MessageBubble({
               </>
             )}
 
-            {showFullEmojiPicker && (
-              <>
-                <div
-                  className="fixed inset-0 z-10"
-                  onClick={() => setShowFullEmojiPicker(false)}
-                />
-                <div
-                  className={`absolute z-20 bottom-full mb-1 ${
-                    isMine ? "right-0" : "left-0"
-                  }`}
-                >
-                  <EmojiPicker onSelect={handleReact} />
-                </div>
-              </>
-            )}
           </div>
         )}
       </div>
@@ -513,6 +564,36 @@ export default function MessageBubble({
           ))}
         </div>
       )}
+
+      {showFullEmojiPicker && emojiPickerPosition && typeof document !== "undefined" &&
+        createPortal(
+          <>
+            <div
+              className="fixed z-[60]"
+              style={{
+                top: emojiPickerPosition.viewport.top,
+                left: emojiPickerPosition.viewport.left,
+                width: emojiPickerPosition.viewport.width,
+                height: emojiPickerPosition.viewport.height,
+              }}
+              onClick={closeFullEmojiPicker}
+            />
+            <div
+              className="fixed z-[70]"
+              style={{
+                top: emojiPickerPosition.top,
+                left: emojiPickerPosition.left,
+                width: emojiPickerPosition.width,
+              }}
+            >
+              <EmojiPicker
+                onSelect={handleReact}
+                maxGridHeight={emojiPickerPosition.maxGridHeight}
+              />
+            </div>
+          </>,
+          document.body,
+        )}
 
       {isMine && !groupMembers && isLast && msg.status === "read" && msg.readAt && (
         <div className="text-xs text-zinc-400 mt-1 text-right w-full">
@@ -577,10 +658,7 @@ export default function MessageBubble({
                 </button>
               ))}
               <button
-                onClick={() => {
-                  setShowMenu(false);
-                  setShowFullEmojiPicker(true);
-                }}
+                onClick={openFullEmojiPicker}
                 className="text-zinc-400 hover:text-zinc-600 px-1"
                 aria-label="Plus d'emojis"
               >
