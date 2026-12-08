@@ -12,6 +12,7 @@ const {
   hashToken,
 } = require("../utils/session");
 const { sendVerificationEmail, sendPasswordResetEmail } = require("../email.service");
+const { normalizeUsername, exactUsernamePattern } = require("../utils/username");
 
 // La création du jeton de session, du cookie, du jeton temporaire du socket et le
 // hachage des jetons d'email sont dans utils/session.js (partagés avec les autres
@@ -53,7 +54,8 @@ const authResponse = (req, user, token) => ({
 exports.signup = async (req, res) => {
   try {
     // Extraction des informations envoyées par le formulaire d'inscription
-    const { username, email, password } = req.body;
+    const { email, password } = req.body;
+    const username = normalizeUsername(req.body.username);
 
     // Vérification de la disponibilité de l'adresse email et du nom d'utilisateur
     // Le nom d'utilisateur est comparé sans tenir compte des majuscules : sans ça,
@@ -61,7 +63,7 @@ exports.signup = async (req, res) => {
     const existingUser = await User.findOne({
       $or: [
         { email: { $in: emailCandidates(email) } },
-        { username: new RegExp(`^${username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") },
+        { username: exactUsernamePattern(username) },
       ],
     });
     if (existingUser) {

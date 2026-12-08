@@ -36,6 +36,8 @@ export default function SignupPage() {
         <input
           type="text"
           placeholder="Nom d'utilisateur"
+          autoCapitalize="words"
+          maxLength={20}
           required
           value={form.username}
           onChange={(e) => setForm({ ...form, username: e.target.value })}

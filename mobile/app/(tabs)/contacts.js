@@ -45,6 +45,7 @@ export default function ContactsScreen() {
     let active = true;
     setBusy(true);
     setError('');
+    setResults([]);
     const timer = setTimeout(async () => {
       try {
         const response = await api.get('/users/discover', { params: { search } });
@@ -96,7 +97,10 @@ export default function ContactsScreen() {
           return (
             <Pressable
               key={tab.key}
-              onPress={() => setMode(tab.key)}
+              onPress={() => {
+                setMode(tab.key);
+                if (tab.key === 'requests') loadRequests();
+              }}
               accessibilityRole="button"
               accessibilityState={{ selected: selectedTab }}
               style={{
@@ -123,13 +127,13 @@ export default function ContactsScreen() {
             data={results}
             keyExtractor={(item) => item._id}
             contentContainerStyle={{ gap: 10, paddingVertical: 12, flexGrow: 1 }}
-            ListEmptyComponent={(
+            ListEmptyComponent={busy || error ? null : (
               <EmptyState
-                icon={query ? 'search-outline' : 'people-outline'}
-                title={query.trim().length === 1 ? 'Recherche trop courte' : query ? 'Aucun résultat' : 'Trouve tes contacts'}
+                icon={query.trim() ? 'search-outline' : 'people-outline'}
+                title={query.trim().length === 1 ? 'Recherche trop courte' : query.trim() ? 'Aucun résultat' : 'Trouve tes contacts'}
                 description={query.trim().length === 1
                   ? 'Saisis au moins 2 caractères du nom d’utilisateur.'
-                  : query
+                  : query.trim()
                     ? 'Essaie un autre nom d’utilisateur.'
                     : 'Saisis au moins 2 caractères du nom d’utilisateur.'}
               />

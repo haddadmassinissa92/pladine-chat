@@ -12,6 +12,7 @@ const { body, param, validationResult } = require('express-validator');
 // Import des middlewares multer pour les images et auth.middleware pour la protection
 const upload = require('../middlewares/multer.middleware');
 const { protect } = require('../middlewares/auth.middleware');
+const { normalizeUsername } = require('../utils/username');
 
 // Import des fonctionnalites de user.controller
 const { 
@@ -136,7 +137,7 @@ const reportValidation = [
 // Règle de validation pour le changement de nom d'utilisateur
 const updateUsernameValidation = [
   body('username')
-    .trim()
+    .customSanitizer(normalizeUsername)
     .isLength({ min: 3, max: 30 })
     .withMessage('Le nom d\'utilisateur doit contenir entre 3 et 30 caractères.'),
 ];

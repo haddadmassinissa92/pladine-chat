@@ -55,6 +55,7 @@ export function Field({
   multiline,
   placeholder,
   error,
+  maxLength,
   editable = true,
 }) {
   const c = useTheme();
@@ -73,6 +74,7 @@ export function Field({
         returnKeyType={returnKeyType}
         onSubmitEditing={onSubmitEditing}
         multiline={multiline}
+        maxLength={maxLength}
         placeholder={placeholder}
         placeholderTextColor={c.muted}
         accessibilityLabel={label || placeholder}

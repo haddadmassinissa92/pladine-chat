@@ -11,6 +11,7 @@ const rateLimit = require('express-rate-limit');
 
 // Importation de l'outil de validation des données envoyées par le client
 const { body, validationResult } = require('express-validator');
+const { normalizeUsername, USERNAME_PATTERN } = require('../utils/username');
 
 // Importation des fonctions de controller d'accès et du middleware de protection de session
 const { checkAuth, getSocketToken } = require('../controllers/auth.controller');
@@ -97,12 +98,12 @@ const validate = (req, res, next) => {
 // passe avec des longueurs raisonnables, email au format valide
 const signupValidation = [
   body('username')
-    .trim()
+    .customSanitizer(normalizeUsername)
     .isLength({ min: 3, max: 20 })
     .withMessage("Le nom d'utilisateur doit contenir entre 3 et 20 caractères.")
-    .matches(/^[a-zA-Z0-9_]+$/)
+    .matches(USERNAME_PATTERN)
     .withMessage(
-      "Le nom d'utilisateur ne peut contenir que des lettres, chiffres et underscores.",
+      "Le nom d'utilisateur ne peut contenir que des lettres, chiffres, espaces et underscores.",
     ),
   body('email')
     .trim()

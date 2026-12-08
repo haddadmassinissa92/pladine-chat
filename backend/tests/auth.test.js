@@ -49,6 +49,24 @@ describe('POST /api/auth/signup', () => {
     expect(res.body.password).toBeUndefined();
   });
 
+  it('accepte les espaces dans le nom et normalise les espaces répétés', async () => {
+    const res = await request(app).post('/api/auth/signup').send({
+      username: '  Haddad   Massinissa ',
+      email: 'haddad@example.com',
+      password: 'password123',
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.username).toBe('Haddad Massinissa');
+
+    const duplicate = await request(app).post('/api/auth/signup').send({
+      username: 'haddad massinissa',
+      email: 'another@example.com',
+      password: 'password123',
+    });
+    expect(duplicate.statusCode).toBe(400);
+  });
+
   it("refuse un nom d'utilisateur trop court", async () => {
     const res = await request(app).post('/api/auth/signup').send({
       username: 'ab',
@@ -93,6 +111,27 @@ describe('POST /api/auth/signup', () => {
     });
 
     expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('PUT /api/users/username', () => {
+  it('accepte et normalise un nom avec espaces', async () => {
+    const signup = await request(app)
+      .post('/api/auth/signup')
+      .set('X-Client-Platform', 'mobile')
+      .send({
+        username: 'oldname',
+        email: 'rename@example.com',
+        password: 'password123',
+      });
+
+    const res = await request(app)
+      .put('/api/users/username')
+      .set('Authorization', `Bearer ${signup.body.accessToken}`)
+      .send({ username: 'Haddad   Massinissa' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.username).toBe('Haddad Massinissa');
   });
 });
 

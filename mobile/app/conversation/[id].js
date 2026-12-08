@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -12,7 +12,7 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, getErrorMessage } from '../../src/api/client';
 import { Avatar, Card, Notice } from '../../src/components/ui';
 import { useAuthStore } from '../../src/store/auth';
@@ -20,6 +20,12 @@ import { useTheme } from '../../src/theme';
 
 const idOf = (value) => (typeof value === 'string' ? value : value?._id);
 const MAX_VOICE_DURATION_MS = 2 * 60 * 1000;
+const QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
+const MORE_REACTIONS = [
+  '🙏', '🎉', '😍', '🔥', '✅', '👏', '🥰', '😭', '💯', '🤔', '🙌', '😎',
+  '😴', '😅', '😆', '😘', '🤩', '😬', '👀', '🤝', '🥳', '💔', '💪', '🙃',
+  '😇', '😋', '🤗', '🤣',
+];
 const reportReasons = [
   { value: 'harassment', label: 'Harcèlement' },
   { value: 'spam', label: 'Spam' },
@@ -61,6 +67,8 @@ export default function ConversationScreen() {
   const socket = useAuthStore((state) => state.socket);
   const c = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(audioRecorder);
   const listRef = useRef(null);
@@ -77,6 +85,8 @@ export default function ConversationScreen() {
   const [replyTo, setReplyTo] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
   const [selectedMessage, setSelectedMessage] = useState(null);
+  const [messageActionPosition, setMessageActionPosition] = useState(null);
+  const [showMoreReactions, setShowMoreReactions] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState(null);
@@ -354,12 +364,13 @@ export default function ConversationScreen() {
   };
 
   const reactToMessage = async (message, emoji) => {
+    setSelectedMessage(null);
+    setShowMoreReactions(false);
     try {
       const response = await api.put(`/messages/react/${message._id}`, { emoji });
       setMessages((current) => current.map((item) => item._id === message._id
         ? { ...item, reactions: response.data.reactions }
         : item));
-      setSelectedMessage(null);
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     }
@@ -432,6 +443,7 @@ export default function ConversationScreen() {
     setReplyTo(message);
     setEditingMessage(null);
     setSelectedMessage(null);
+    setShowMoreReactions(false);
   };
 
   const beginEdit = (message) => {
@@ -441,6 +453,12 @@ export default function ConversationScreen() {
     setAudioAttachment(null);
     setText(message.text || '');
     setSelectedMessage(null);
+    setShowMoreReactions(false);
+  };
+
+  const closeMessageActions = () => {
+    setSelectedMessage(null);
+    setShowMoreReactions(false);
   };
 
   const toggleBlock = async () => {
@@ -503,7 +521,14 @@ export default function ConversationScreen() {
     }, {});
     return (
       <Pressable
-        onLongPress={() => setSelectedMessage(item)}
+        onLongPress={(event) => {
+          setSelectedMessage(item);
+          setMessageActionPosition({
+            x: event.nativeEvent.pageX,
+            y: event.nativeEvent.pageY,
+          });
+          setShowMoreReactions(false);
+        }}
         delayLongPress={300}
         accessibilityRole="button"
         accessibilityLabel={`Message de ${mine ? 'toi' : item.sender?.username || 'un membre'}. Appuie longuement pour les actions.`}
@@ -615,36 +640,6 @@ export default function ConversationScreen() {
             <Pressable onPress={searchMessages} disabled={searching} accessibilityRole="button" accessibilityLabel="Lancer la recherche" style={{ padding: 8 }}>
               {searching ? <ActivityIndicator size="small" color={c.primary} /> : <Ionicons name="search" size={21} color={c.primary} />}
             </Pressable>
-          </View>
-        ) : null}
-        {selectedMessage ? (
-          <View style={{ paddingHorizontal: 12, paddingVertical: 9, backgroundColor: c.surface, borderBottomWidth: 1, borderBottomColor: c.border }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-              <Text numberOfLines={1} style={{ flex: 1, color: c.muted, fontSize: 12 }}>{selectedMessage.text || 'Pièce jointe'}</Text>
-              <Pressable onPress={() => setSelectedMessage(null)} accessibilityRole="button" accessibilityLabel="Fermer les actions">
-                <Ionicons name="close" size={20} color={c.muted} />
-              </Pressable>
-            </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-              <Pressable onPress={() => beginReply(selectedMessage)} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 15, backgroundColor: c.accent }}>
-                <Text style={{ color: c.primary, fontSize: 12, fontWeight: '700' }}>Répondre</Text>
-              </Pressable>
-              {['👍', '❤️', '😂'].map((emoji) => (
-                <Pressable key={emoji} onPress={() => reactToMessage(selectedMessage, emoji)} accessibilityRole="button" accessibilityLabel={`Réagir ${emoji}`} style={{ paddingHorizontal: 9, paddingVertical: 6, borderRadius: 15, backgroundColor: c.accent }}>
-                  <Text>{emoji}</Text>
-                </Pressable>
-              ))}
-              {idOf(selectedMessage.sender) === user?._id && selectedMessage.text ? (
-                <Pressable onPress={() => beginEdit(selectedMessage)} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 15, backgroundColor: c.accent }}>
-                  <Text style={{ color: c.primary, fontSize: 12, fontWeight: '700' }}>Modifier</Text>
-                </Pressable>
-              ) : null}
-              {idOf(selectedMessage.sender) === user?._id ? (
-                <Pressable onPress={() => deleteMessage(selectedMessage)} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 15, backgroundColor: c.accent }}>
-                  <Text style={{ color: c.danger, fontSize: 12, fontWeight: '700' }}>Supprimer</Text>
-                </Pressable>
-              ) : null}
-            </View>
           </View>
         ) : null}
         <Notice>{error}</Notice>
@@ -762,6 +757,155 @@ export default function ConversationScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+      <Modal
+        visible={Boolean(selectedMessage)}
+        transparent
+        animationType="fade"
+        onRequestClose={closeMessageActions}
+      >
+        <View style={{ flex: 1 }}>
+          <Pressable
+            onPress={closeMessageActions}
+            accessibilityRole="button"
+            accessibilityLabel="Fermer les actions du message"
+            style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(0,0,0,0.18)' }}
+          />
+          {selectedMessage ? (
+            <>
+              <View
+                style={{
+                  position: 'absolute',
+                  left: Math.max(12, Math.min(
+                    (messageActionPosition?.x || screenWidth / 2) - Math.min(screenWidth - 24, 360) / 2,
+                    screenWidth - Math.min(screenWidth - 24, 360) - 12,
+                  )),
+                  top: Math.max(48, Math.min(
+                    (messageActionPosition?.y || screenHeight / 2) - 56,
+                    screenHeight - (showMoreReactions ? 94 + insets.bottom + 280 : 190),
+                  )),
+                  width: Math.min(screenWidth - 24, 360),
+                  padding: 6,
+                  borderRadius: 32,
+                  borderWidth: 1,
+                  borderColor: c.border,
+                  backgroundColor: c.surface,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  shadowColor: '#000',
+                  shadowOpacity: 0.22,
+                  shadowRadius: 12,
+                  shadowOffset: { width: 0, height: 5 },
+                  elevation: 10,
+                }}
+              >
+                {QUICK_REACTIONS.map((emoji) => (
+                  <Pressable
+                    key={emoji}
+                    onPress={() => reactToMessage(selectedMessage, emoji)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Réagir ${emoji}`}
+                    style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={{ fontSize: 25 }}>{emoji}</Text>
+                  </Pressable>
+                ))}
+                <Pressable
+                  onPress={() => setShowMoreReactions((shown) => !shown)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Plus de réactions"
+                  accessibilityState={{ expanded: showMoreReactions }}
+                  style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: c.accent }}
+                >
+                  <Ionicons name={showMoreReactions ? 'close' : 'add'} size={25} color={c.primary} />
+                </Pressable>
+              </View>
+              {showMoreReactions ? (
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: 12,
+                    right: 12,
+                    bottom: 94 + insets.bottom,
+                    padding: 12,
+                    borderRadius: 20,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                    backgroundColor: c.surface,
+                    flexDirection: 'row',
+                    flexWrap: 'wrap',
+                    justifyContent: 'space-between',
+                    gap: 4,
+                    elevation: 10,
+                  }}
+                >
+                  {MORE_REACTIONS.map((emoji) => (
+                    <Pressable
+                      key={emoji}
+                      onPress={() => reactToMessage(selectedMessage, emoji)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Réagir ${emoji}`}
+                      style={{ width: '13%', minHeight: 40, alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <Text style={{ fontSize: 25 }}>{emoji}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              <View
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  paddingTop: 14,
+                  paddingBottom: Math.max(insets.bottom, 12),
+                  paddingHorizontal: 10,
+                  borderTopWidth: 1,
+                  borderColor: c.border,
+                  backgroundColor: c.surface,
+                  flexDirection: 'row',
+                  justifyContent: 'space-around',
+                  elevation: 12,
+                }}
+              >
+                <Pressable
+                  onPress={() => beginReply(selectedMessage)}
+                  accessibilityRole="button"
+                  style={{ flex: 1, alignItems: 'center', gap: 5 }}
+                >
+                  <Ionicons name="return-up-back" size={23} color={c.primary} />
+                  <Text style={{ color: c.text, fontSize: 12 }}>Répondre</Text>
+                </Pressable>
+                {idOf(selectedMessage.sender) === user?._id && selectedMessage.text ? (
+                  <Pressable
+                    onPress={() => beginEdit(selectedMessage)}
+                    accessibilityRole="button"
+                    style={{ flex: 1, alignItems: 'center', gap: 5 }}
+                  >
+                    <Ionicons name="create-outline" size={23} color={c.primary} />
+                    <Text style={{ color: c.text, fontSize: 12 }}>Modifier</Text>
+                  </Pressable>
+                ) : null}
+                {idOf(selectedMessage.sender) === user?._id ? (
+                  <Pressable
+                    onPress={() => {
+                      const message = selectedMessage;
+                      closeMessageActions();
+                      deleteMessage(message);
+                    }}
+                    accessibilityRole="button"
+                    style={{ flex: 1, alignItems: 'center', gap: 5 }}
+                  >
+                    <Ionicons name="trash-outline" size={23} color={c.danger} />
+                    <Text style={{ color: c.danger, fontSize: 12 }}>Supprimer</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </>
+          ) : null}
+        </View>
+      </Modal>
       <Modal
         visible={reportVisible}
         transparent

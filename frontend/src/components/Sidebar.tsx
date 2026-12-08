@@ -423,7 +423,7 @@ export default function Sidebar() {
   };
 
   const shareLink = authUser?.username
-    ? `${typeof window !== "undefined" ? window.location.origin : ""}/add/${authUser.username}`
+    ? `${typeof window !== "undefined" ? window.location.origin : ""}/add/${encodeURIComponent(authUser.username)}`
     : "";
 
   const handleCopyShareLink = () => {

@@ -21,8 +21,9 @@ export default function SignupScreen() {
   const submit = async () => {
     if (busy) return;
     setError('');
-    if (username.trim().length < 3 || password.length < 8 || password.length > 72 || !email.includes('@')) {
-      setError('Saisis un nom (3 caractères min.), un e-mail valide et un mot de passe de 8 à 72 caractères.');
+    const cleanUsername = username.trim().replace(/\s+/g, ' ');
+    if (cleanUsername.length < 3 || cleanUsername.length > 20 || password.length < 8 || password.length > 72 || !email.includes('@')) {
+      setError('Saisis un nom de 3 à 20 caractères, un e-mail valide et un mot de passe de 8 à 72 caractères.');
       return;
     }
     if (!accepted) {
@@ -30,7 +31,7 @@ export default function SignupScreen() {
       return;
     }
     setBusy(true);
-    const result = await signUp({ username: username.trim(), email: email.trim(), password });
+    const result = await signUp({ username: cleanUsername, email: email.trim(), password });
     setBusy(false);
     if (!result.success) {
       setError(result.message);
@@ -51,10 +52,11 @@ export default function SignupScreen() {
             label="Nom d'utilisateur"
             value={username}
             onChangeText={setUsername}
-            autoCapitalize="none"
+            autoCapitalize="words"
             autoComplete="username"
             textContentType="username"
             returnKeyType="next"
+            maxLength={20}
           />
           <Field
             label="Adresse e-mail"

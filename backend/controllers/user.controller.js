@@ -18,6 +18,7 @@ const logger = require("../logger");
 const { generateTokenAndSetCookie, clearSessionCookie, withMobileToken } = require("../utils/session");
 const { cleanMimeType } = require("../middlewares/multer.middleware");
 const { getReceiverSocketId, io, broadcastOnlineUsers } = require("../socket");
+const { normalizeUsername, exactUsernamePattern } = require("../utils/username");
 
 // Nombre de contacts chargés par page (premier chargement, puis à chaque
 // défilement vers le bas de la liste)
@@ -186,8 +187,7 @@ exports.getBlockedUsers = async (req, res) => {
 // n'est pas déjà pris par quelqu'un d'autre
 exports.updateUsername = async (req, res) => {
   try {
-    const { username } = req.body;
-    const trimmed = username?.trim();
+    const trimmed = normalizeUsername(req.body.username);
 
     if (!trimmed || trimmed.length < 3) {
       return res.status(400).json({
@@ -196,7 +196,7 @@ exports.updateUsername = async (req, res) => {
     }
 
     const existing = await User.findOne({
-      username: trimmed,
+      username: exactUsernamePattern(trimmed),
       _id: { $ne: req.user._id },
     });
     if (existing) {
