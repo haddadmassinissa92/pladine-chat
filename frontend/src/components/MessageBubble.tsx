@@ -8,7 +8,7 @@ import { useChatStore } from "@/store/useChatStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import EmojiPicker from "./EmojiPicker";
 import Avatar from "./Avatar";
-import { SmilePlus, Plus, X, Check, CheckCheck, Forward, Reply, MoreHorizontal, Pin, Flag } from "lucide-react";
+import { SmilePlus, Plus, X, Check, CheckCheck, Forward, Reply, MoreHorizontal, Pin, Flag, Copy, Pencil, Trash2 } from "lucide-react";
 import { axiosInstance } from "@/lib/axios";
 
 // Type volontairement souple : couvre à la fois la forme d'un contact
@@ -24,6 +24,14 @@ type ForwardTarget = {
 type Reaction = {
   emoji: string;
   user: string | { _id: string; username: string };
+};
+
+type MessageActionPosition = {
+  left: number;
+  top: number;
+  width: number;
+  maxHeight: number;
+  viewport: { top: number; left: number; width: number; height: number };
 };
 
 // TypeScript type definition for a message object
@@ -100,6 +108,8 @@ export default function MessageBubble({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [showFullEmojiPicker, setShowFullEmojiPicker] = useState(false);
+  const [messageActionPosition, setMessageActionPosition] =
+    useState<MessageActionPosition | null>(null);
   const [emojiPickerPosition, setEmojiPickerPosition] = useState<{
     left: number;
     top: number;
@@ -117,7 +127,11 @@ export default function MessageBubble({
   const [reporting, setReporting] = useState(false);
   const [forwardSearch, setForwardSearch] = useState("");
   const [forwardedToId, setForwardedToId] = useState<string | null>(null);
+  const messageBubbleRef = useRef<HTMLDivElement | null>(null);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchActive = useRef(false);
+  const touchLongPressTriggered = useRef(false);
+  const lastTouchEnd = useRef(0);
   const emojiPickerScrollContainer = useRef<HTMLElement | null>(null);
 
   // Vitesse de lecture du message vocal : cycle 1x → 1.5x → 2x → 1x,
@@ -151,22 +165,121 @@ export default function MessageBubble({
   } = useChatStore();
   const { authUser } = useAuthStore();
 
-  const handleContextMenu = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const getMessageActionPosition = (
+    desiredWidth: number,
+    desiredHeight: number,
+  ): MessageActionPosition | null => {
+    const bubble = messageBubbleRef.current?.getBoundingClientRect();
+    if (!bubble) return null;
+
+    const scrollContainer =
+      messageBubbleRef.current?.closest<HTMLElement>(".overflow-y-auto");
+    const bounds = scrollContainer?.getBoundingClientRect();
+    const viewport = {
+      top: bounds?.top ?? 0,
+      left: bounds?.left ?? 0,
+      width: bounds?.width ?? window.innerWidth,
+      height: bounds?.height ?? window.innerHeight,
+    };
+    const maxWidth = Math.max(0, viewport.width - 16);
+    const width = Math.min(desiredWidth, maxWidth);
+    const spaceAbove = Math.max(0, bubble.top - viewport.top - 8);
+    const spaceBelow = Math.max(
+      0,
+      viewport.top + viewport.height - bubble.bottom - 8,
+    );
+    const placeAbove =
+      spaceAbove >= Math.min(desiredHeight, 180) || spaceAbove >= spaceBelow;
+    const maxHeight = Math.max(
+      64,
+      Math.min(
+        desiredHeight,
+        placeAbove ? spaceAbove : spaceBelow,
+        viewport.height - 16,
+      ),
+    );
+    const top = placeAbove
+      ? Math.max(viewport.top + 8, bubble.top - maxHeight - 8)
+      : Math.min(
+          bubble.bottom + 8,
+          viewport.top + viewport.height - maxHeight - 8,
+        );
+    const left = Math.max(
+      viewport.left + 8,
+      Math.min(
+        isMine ? bubble.right - width : bubble.left,
+        viewport.left + viewport.width - width - 8,
+      ),
+    );
+
+    return { left, top, width, maxHeight, viewport };
+  };
+
+  const openMessageMenu = () => {
+    const position = getMessageActionPosition(300, 360);
+    if (!position) return;
+    setShowReactionPicker(false);
+    setMessageActionPosition(position);
     setShowMenu(true);
   };
 
+  const toggleQuickReactions = () => {
+    if (showReactionPicker) {
+      setShowReactionPicker(false);
+      setMessageActionPosition(null);
+      return;
+    }
+
+    const position = getMessageActionPosition(320, 52);
+    if (!position) return;
+    setShowMenu(false);
+    setMessageActionPosition(position);
+    setShowReactionPicker(true);
+  };
+
+  const closeMessageActions = () => {
+    setShowMenu(false);
+    setShowReactionPicker(false);
+    setMessageActionPosition(null);
+  };
+
+  const handleContextMenu = (event: React.MouseEvent) => {
+    event.preventDefault();
+    if (touchActive.current || Date.now() - lastTouchEnd.current < 700) return;
+    openMessageMenu();
+  };
+
   const handleTouchStart = () => {
-    longPressTimer.current = setTimeout(() => setShowMenu(true), 500);
+    touchActive.current = true;
+    touchLongPressTriggered.current = false;
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    longPressTimer.current = setTimeout(() => {
+      touchLongPressTriggered.current = true;
+    }, 500);
   };
 
   const handleTouchEnd = () => {
     if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    touchActive.current = false;
+    lastTouchEnd.current = Date.now();
+    if (touchLongPressTriggered.current) openMessageMenu();
+    touchLongPressTriggered.current = false;
+  };
+
+  const handleTouchCancel = () => {
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    touchActive.current = false;
+    touchLongPressTriggered.current = false;
+  };
+
+  const handleTouchMove = () => {
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    touchLongPressTriggered.current = false;
   };
 
   const handleCopy = () => {
     navigator.clipboard.writeText(msg.text);
-    setShowMenu(false);
+    closeMessageActions();
   };
 
   const closeFullEmojiPicker = () => {
@@ -176,7 +289,8 @@ export default function MessageBubble({
 
   const openFullEmojiPicker = (event: React.MouseEvent<HTMLButtonElement>) => {
     const anchor = event.currentTarget.getBoundingClientRect();
-    const scrollContainer = event.currentTarget.closest<HTMLElement>(".overflow-y-auto");
+    const scrollContainer =
+      messageBubbleRef.current?.closest<HTMLElement>(".overflow-y-auto") ?? null;
     emojiPickerScrollContainer.current = scrollContainer;
     const bounds = scrollContainer?.getBoundingClientRect();
     const viewport = {
@@ -202,8 +316,7 @@ export default function MessageBubble({
       ? anchor.top - availableHeight - 8
       : anchor.bottom + 8;
 
-    setShowReactionPicker(false);
-    setShowMenu(false);
+    closeMessageActions();
     setEmojiPickerPosition({
       left,
       top,
@@ -213,6 +326,29 @@ export default function MessageBubble({
     });
     setShowFullEmojiPicker(true);
   };
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showMenu && !showReactionPicker) return undefined;
+
+    const closeOnLayoutChange = () => closeMessageActions();
+    const scrollContainer =
+      messageBubbleRef.current?.closest<HTMLElement>(".overflow-y-auto");
+    scrollContainer?.addEventListener("scroll", closeOnLayoutChange, {
+      passive: true,
+    });
+    window.addEventListener("resize", closeOnLayoutChange);
+
+    return () => {
+      scrollContainer?.removeEventListener("scroll", closeOnLayoutChange);
+      window.removeEventListener("resize", closeOnLayoutChange);
+    };
+  }, [showMenu, showReactionPicker]);
 
   useEffect(() => {
     if (!showFullEmojiPicker) return undefined;
@@ -240,7 +376,7 @@ export default function MessageBubble({
 
   const handleReply = () => {
     setReplyingTo(msg);
-    setShowMenu(false);
+    closeMessageActions();
   };
 
   const handlePin = async () => {
@@ -292,8 +428,7 @@ export default function MessageBubble({
 
   const handleReact = (emoji: string) => {
     reactToMessage(msg._id, emoji);
-    setShowReactionPicker(false);
-    setShowMenu(false);
+    closeMessageActions();
     closeFullEmojiPicker();
   };
 
@@ -334,9 +469,12 @@ export default function MessageBubble({
           </div>
         ) : (
           <div
+            ref={messageBubbleRef}
             onContextMenu={handleContextMenu}
             onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchCancel}
             onDoubleClick={() => handleReact("❤️")}
             className={`max-w-xs px-4 py-2 rounded-2xl cursor-pointer ${
               msg.pendingApproval
@@ -485,63 +623,38 @@ export default function MessageBubble({
 
         {/* Bouton discret pour réagir, visible au survol (desktop) */}
         {!isEditing && (
-          <div className="relative flex items-center gap-0.5">
+          <div
+            className={`absolute z-20 bottom-full mb-1 flex items-center gap-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg p-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition ${
+              isMine ? "right-0" : "left-0"
+            }`}
+          >
             <button
               onClick={handleReply}
-              className="opacity-0 group-hover:opacity-100 transition p-1 text-zinc-500 hover:text-accent-600"
+              className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600"
               aria-label="Répondre au message"
               title="Répondre"
             >
-              <Reply size={16} strokeWidth={2} />
+              <Reply size={17} strokeWidth={2} />
             </button>
             <button
-              onClick={() => setShowReactionPicker(!showReactionPicker)}
-              className="opacity-0 group-hover:opacity-100 transition p-1 text-zinc-500 hover:text-accent-600"
+              onClick={toggleQuickReactions}
+              className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600"
               aria-label="Réagir"
               title="Réagir"
             >
-              <SmilePlus size={16} strokeWidth={2} />
+              <SmilePlus size={17} strokeWidth={2} />
             </button>
             <button
-              onClick={() => setShowMenu((open) => !open)}
-              className="opacity-0 group-hover:opacity-100 transition p-1 text-zinc-500 hover:text-accent-600"
+              onClick={() => {
+                if (showMenu) closeMessageActions();
+                else openMessageMenu();
+              }}
+              className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600"
               aria-label="Plus d'actions"
               title="Plus d'actions"
             >
               <MoreHorizontal size={17} strokeWidth={2} />
             </button>
-
-            {showReactionPicker && (
-              <>
-                <div
-                  className="fixed inset-0 z-10"
-                  onClick={() => setShowReactionPicker(false)}
-                />
-                <div
-                  className={`absolute z-20 bottom-full mb-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-full shadow-lg px-2 py-1 flex gap-1 items-center ${
-                    isMine ? "right-0" : "left-0"
-                  }`}
-                >
-                  {QUICK_REACTIONS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      onClick={() => handleReact(emoji)}
-                      className="text-lg hover:scale-125 transition"
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                  <button
-                    onClick={openFullEmojiPicker}
-                    className="text-zinc-400 hover:text-zinc-600 px-1"
-                    aria-label="Plus d'emojis"
-                  >
-                    <Plus size={16} strokeWidth={2} />
-                  </button>
-                </div>
-              </>
-            )}
-
           </div>
         )}
       </div>
@@ -636,100 +749,147 @@ export default function MessageBubble({
         </div>
       )}
 
-      {showMenu && (
-        <>
-          <div
-            className="fixed inset-0 z-10"
-            onClick={() => setShowMenu(false)}
-          />
-          <div
-            className={`absolute z-20 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 text-sm ${
-              isMine ? "right-0" : "left-0"
-            }`}
-          >
-            <div className="flex gap-1 px-3 py-2 border-b border-zinc-200 dark:border-zinc-700 items-center">
-              {QUICK_REACTIONS.map((emoji) => (
-                <button
-                  key={emoji}
-                  onClick={() => handleReact(emoji)}
-                  className="text-lg hover:scale-125 transition"
-                >
-                  {emoji}
-                </button>
-              ))}
-              <button
-                onClick={openFullEmojiPicker}
-                className="text-zinc-400 hover:text-zinc-600 px-1"
-                aria-label="Plus d'emojis"
-              >
-                <Plus size={16} strokeWidth={2} />
-              </button>
-            </div>
-            <button
-              onClick={handleCopy}
-              className="block w-full text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            >
-              Copier
-            </button>
-            <button
-              onClick={handleReply}
-              className="block w-full text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            >
-              Répondre
-            </button>
-            <button
-              onClick={() => {
-                setShowMenu(false);
-                setShowForwardModal(true);
-                setForwardedToId(null);
+      {(showMenu || showReactionPicker) &&
+        messageActionPosition &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <>
+            <div
+              className="fixed z-40 bg-transparent"
+              style={{
+                top: messageActionPosition.viewport.top,
+                left: messageActionPosition.viewport.left,
+                width: messageActionPosition.viewport.width,
+                height: messageActionPosition.viewport.height,
               }}
-              className="w-full flex items-center gap-2 text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              onClick={closeMessageActions}
+            />
+            <div
+              className="fixed z-50"
+              style={{
+                top: messageActionPosition.top,
+                left: messageActionPosition.left,
+                width: messageActionPosition.width,
+                maxHeight: messageActionPosition.maxHeight,
+              }}
             >
-              <Forward size={15} strokeWidth={2} />
-              Transférer
-            </button>
-            <button
-              onClick={handlePin}
-              className="w-full flex items-center gap-2 text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            >
-              <Pin size={15} strokeWidth={2} />
-              {msg.pinnedAt ? "Désépingler" : "Épingler"}
-            </button>
-            {!isMine && (
-              <button
-                onClick={() => {
-                  setShowMenu(false);
-                  setReportError("");
-                  setShowReportModal(true);
-                }}
-                className="w-full flex items-center gap-2 text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              >
-                <Flag size={15} strokeWidth={2} />
-                Signaler
-              </button>
-            )}
-            {isMine && (
-              <>
-                <button
-                  onClick={() => {
-                    setIsEditing(true);
-                    setShowMenu(false);
-                  }}
-                  className="block w-full text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              {showReactionPicker ? (
+                <div
+                  role="toolbar"
+                  aria-label="Réactions rapides"
+                  className="flex w-full items-center justify-between gap-1 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-xl px-2 py-1"
                 >
-                  Modifier
-                </button>
-                <button
-                  onClick={handleDeleteClick}
-                  className="block w-full text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-red-600"
-                >
-                  Supprimer
-                </button>
-              </>
-            )}
-          </div>
-        </>
-      )}
+                  {QUICK_REACTIONS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      onClick={() => handleReact(emoji)}
+                      aria-label={`Réagir avec ${emoji}`}
+                      className="flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:scale-110 transition"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                  <button
+                    onClick={openFullEmojiPicker}
+                    className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 transition"
+                    aria-label="Plus d'emojis"
+                  >
+                    <Plus size={19} strokeWidth={2} />
+                  </button>
+                </div>
+              ) : (
+                <div className="custom-scrollbar w-full max-h-full overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-xl py-1 text-sm">
+                  <div className="flex items-center justify-between gap-1 px-3 py-2 border-b border-zinc-200 dark:border-zinc-700">
+                    {QUICK_REACTIONS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        onClick={() => handleReact(emoji)}
+                        aria-label={`Réagir avec ${emoji}`}
+                        className="flex h-9 w-9 items-center justify-center rounded-full text-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:scale-110 transition"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                    <button
+                      onClick={openFullEmojiPicker}
+                      className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 transition"
+                      aria-label="Plus d'emojis"
+                    >
+                      <Plus size={19} strokeWidth={2} />
+                    </button>
+                  </div>
+                  <button
+                    onClick={handleCopy}
+                    className="flex w-full items-center gap-2 text-left px-4 py-2.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    <Copy size={15} strokeWidth={2} />
+                    Copier
+                  </button>
+                  <button
+                    onClick={handleReply}
+                    className="flex w-full items-center gap-2 text-left px-4 py-2.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    <Reply size={15} strokeWidth={2} />
+                    Répondre
+                  </button>
+                  <button
+                    onClick={() => {
+                      closeMessageActions();
+                      setShowForwardModal(true);
+                      setForwardedToId(null);
+                    }}
+                    className="flex w-full items-center gap-2 text-left px-4 py-2.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    <Forward size={15} strokeWidth={2} />
+                    Transférer
+                  </button>
+                  <button
+                    onClick={handlePin}
+                    className="flex w-full items-center gap-2 text-left px-4 py-2.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    <Pin size={15} strokeWidth={2} />
+                    {msg.pinnedAt ? "Désépingler" : "Épingler"}
+                  </button>
+                  {!isMine && (
+                    <button
+                      onClick={() => {
+                        closeMessageActions();
+                        setReportError("");
+                        setShowReportModal(true);
+                      }}
+                      className="flex w-full items-center gap-2 text-left px-4 py-2.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      <Flag size={15} strokeWidth={2} />
+                      Signaler
+                    </button>
+                  )}
+                  {isMine && (
+                    <>
+                      <button
+                        onClick={() => {
+                          setIsEditing(true);
+                          closeMessageActions();
+                        }}
+                        className="flex w-full items-center gap-2 text-left px-4 py-2.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        <Pencil size={15} strokeWidth={2} />
+                        Modifier
+                      </button>
+                      <button
+                        onClick={handleDeleteClick}
+                        className="flex w-full items-center gap-2 text-left px-4 py-2.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
+                      >
+                        <Trash2 size={15} strokeWidth={2} />
+                        Supprimer
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </>,
+          document.body,
+        )}
 
       {/* Modale : historique des versions précédentes d'un message modifié */}
       {showReportModal && (

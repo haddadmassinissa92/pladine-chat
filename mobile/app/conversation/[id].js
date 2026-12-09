@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import EmojiPicker, { fr } from 'rn-emoji-keyboard';
+import { EmojiKeyboard, fr } from 'rn-emoji-keyboard';
 import * as ImagePicker from 'expo-image-picker';
 import {
   AudioModule,
@@ -70,7 +70,7 @@ export default function ConversationScreen() {
   const recorderState = useAudioRecorderState(audioRecorder);
   const listRef = useRef(null);
   const typingTimer = useRef(null);
-  const emojiPickerTransitionTimer = useRef(null);
+  const pendingMessageAction = useRef(null);
   const autoStopTriggered = useRef(false);
   const skipAutoScroll = useRef(false);
   const [messages, setMessages] = useState([]);
@@ -84,7 +84,7 @@ export default function ConversationScreen() {
   const [editingMessage, setEditingMessage] = useState(null);
   const [selectedMessage, setSelectedMessage] = useState(null);
   const [messageActionPosition, setMessageActionPosition] = useState(null);
-  const [emojiPickerMessage, setEmojiPickerMessage] = useState(null);
+  const [showMessageEmojiKeyboard, setShowMessageEmojiKeyboard] = useState(false);
   const [showMessageMenu, setShowMessageMenu] = useState(false);
   const [forwardVisible, setForwardVisible] = useState(false);
   const [forwardTargets, setForwardTargets] = useState({ contacts: [], groups: [] });
@@ -185,8 +185,6 @@ export default function ConversationScreen() {
         .catch((recordError) => console.error('Unable to stop the voice recording.', recordError));
     }
   }, [audioRecorder]);
-
-  useEffect(() => () => clearTimeout(emojiPickerTransitionTimer.current), []);
 
   useEffect(() => {
     if (isGroup) return undefined;
@@ -378,6 +376,8 @@ export default function ConversationScreen() {
 
   const reactToMessage = async (message, emoji) => {
     setSelectedMessage(null);
+    setShowMessageMenu(false);
+    setShowMessageEmojiKeyboard(false);
     try {
       const response = await api.put(`/messages/react/${message._id}`, { emoji });
       setMessages((current) => current.map((item) => item._id === message._id
@@ -469,21 +469,18 @@ export default function ConversationScreen() {
   const closeMessageActions = () => {
     setSelectedMessage(null);
     setShowMessageMenu(false);
+    setShowMessageEmojiKeyboard(false);
   };
 
   const openMessageEmojiPicker = () => {
     if (!selectedMessage) return;
-    const message = selectedMessage;
-    closeMessageActions();
-    clearTimeout(emojiPickerTransitionTimer.current);
-    emojiPickerTransitionTimer.current = setTimeout(() => {
-      setEmojiPickerMessage(message);
-    }, 250);
+    setShowMessageMenu(false);
+    setShowMessageEmojiKeyboard(true);
   };
 
   const handleMessageEmojiSelected = ({ emoji }) => {
-    const message = emojiPickerMessage;
-    setEmojiPickerMessage(null);
+    const message = selectedMessage;
+    closeMessageActions();
     if (message) reactToMessage(message, emoji);
   };
 
@@ -606,13 +603,24 @@ export default function ConversationScreen() {
     }, {});
     return (
       <Pressable
+        onPressIn={() => {
+          pendingMessageAction.current = null;
+        }}
         onLongPress={(event) => {
-          setSelectedMessage(item);
-          setMessageActionPosition({
-            x: event.nativeEvent.pageX,
-            y: event.nativeEvent.pageY,
-          });
-          setShowMoreReactions(false);
+          pendingMessageAction.current = {
+            message: item,
+            position: {
+              x: event.nativeEvent.pageX,
+              y: event.nativeEvent.pageY,
+            },
+          };
+        }}
+        onPressOut={() => {
+          const pendingAction = pendingMessageAction.current;
+          if (!pendingAction) return;
+          pendingMessageAction.current = null;
+          setSelectedMessage(pendingAction.message);
+          setMessageActionPosition(pendingAction.position);
         }}
         delayLongPress={300}
         accessibilityRole="button"
@@ -861,7 +869,70 @@ export default function ConversationScreen() {
             accessibilityLabel="Fermer les actions du message"
             style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(0,0,0,0.18)' }}
           />
-          {selectedMessage ? (
+          {selectedMessage ? showMessageEmojiKeyboard ? (
+            <View
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: Math.min(screenHeight * 0.82, screenHeight - insets.top),
+                paddingBottom: Math.max(insets.bottom, 10),
+                borderTopWidth: 1,
+                borderColor: c.border,
+                backgroundColor: c.surface,
+                elevation: 16,
+              }}
+            >
+              <View style={{ minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: c.border }}>
+                <Pressable
+                  onPress={() => setShowMessageEmojiKeyboard(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retour aux réactions rapides"
+                  style={{ padding: 8 }}
+                >
+                  <Ionicons name="arrow-back" size={22} color={c.text} />
+                </Pressable>
+                <Text style={{ color: c.text, fontSize: 16, fontWeight: '700' }}>Choisir un emoji</Text>
+                <Pressable
+                  onPress={closeMessageActions}
+                  accessibilityRole="button"
+                  accessibilityLabel="Fermer le sélecteur d'emojis"
+                  style={{ padding: 8 }}
+                >
+                  <Ionicons name="close" size={22} color={c.text} />
+                </Pressable>
+              </View>
+              <View style={{ flex: 1, minHeight: 0 }}>
+                <EmojiKeyboard
+                  onEmojiSelected={handleMessageEmojiSelected}
+                  translation={fr}
+                  enableSearchBar
+                  enableRecentlyUsed
+                  expandable={false}
+                  defaultHeight="100%"
+                  expandedHeight="100%"
+                  disableSafeArea
+                  theme={{
+                    container: c.surface,
+                    header: c.text,
+                    category: {
+                      icon: c.muted,
+                      iconActive: c.primary,
+                      container: c.bg,
+                      containerActive: c.accent,
+                    },
+                    search: {
+                      text: c.text,
+                      placeholder: c.muted,
+                      icon: c.muted,
+                      background: c.bg,
+                    },
+                  }}
+                />
+              </View>
+            </View>
+          ) : (
             <>
               <View
                 style={{
@@ -1134,34 +1205,6 @@ export default function ConversationScreen() {
           </View>
         </View>
       </Modal>
-      <EmojiPicker
-        open={Boolean(emojiPickerMessage)}
-        onClose={() => setEmojiPickerMessage(null)}
-        onEmojiSelected={handleMessageEmojiSelected}
-        translation={fr}
-        enableSearchBar
-        enableRecentlyUsed
-        defaultHeight="75%"
-        expandedHeight="92%"
-        theme={{
-          backdrop: 'rgba(0,0,0,0.55)',
-          container: c.surface,
-          header: c.text,
-          knob: c.border,
-          category: {
-            icon: c.muted,
-            iconActive: c.primary,
-            container: c.bg,
-            containerActive: c.accent,
-          },
-          search: {
-            text: c.text,
-            placeholder: c.muted,
-            icon: c.muted,
-            background: c.bg,
-          },
-        }}
-      />
     </SafeAreaView>
   );
 }
