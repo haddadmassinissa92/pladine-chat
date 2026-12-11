@@ -17,6 +17,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api, getErrorMessage } from '../../src/api/client';
 import { fetchAllContacts } from '../../src/api/contacts';
 import { Avatar, Card, Notice } from '../../src/components/ui';
+import MessageTranslation from '../../src/components/MessageTranslation';
 import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
 
@@ -59,7 +60,6 @@ function AudioMessage({ uri, mine, colors }) {
 
 export default function ConversationScreen() {
   const { id, kind, title } = useLocalSearchParams();
-  const emojiKeyboardHeight = Math.round(Math.min(screenHeight * 0.62, 460));
   const isGroup = kind === 'group';
   const user = useAuthStore((state) => state.user);
   const socket = useAuthStore((state) => state.socket);
@@ -645,6 +645,7 @@ export default function ConversationScreen() {
           {item.image ? <Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10, marginBottom: item.text ? 8 : 0 }} resizeMode="cover" /> : null}
           {item.audio ? <AudioMessage uri={item.audio} mine={mine} colors={c} /> : null}
           {item.text ? <Text style={{ color: mine ? c.onPrimary : c.text, fontSize: 16, lineHeight: 22 }}>{item.text}</Text> : null}
+          {item.text ? <MessageTranslation messageId={item._id} mine={mine} colors={c} /> : null}
           {Object.keys(reactionCounts).length ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 7 }}>
               {Object.entries(reactionCounts).map(([emoji, count]) => (
@@ -911,8 +912,8 @@ export default function ConversationScreen() {
                   enableSearchBar
                   enableRecentlyUsed
                   expandable={false}
-                  defaultHeight={emojiKeyboardHeight}
-                  expandedHeight={emojiKeyboardHeight}
+                  defaultHeight="100%"
+                  expandedHeight="100%"
                   disableSafeArea
                   theme={{
                     container: c.surface,

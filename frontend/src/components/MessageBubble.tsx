@@ -7,6 +7,7 @@ import Image from "next/image";
 import { useChatStore } from "@/store/useChatStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import EmojiPicker from "./EmojiPicker";
+import MessageTranslation from "./MessageTranslation";
 import Avatar from "./Avatar";
 import { SmilePlus, Plus, X, Check, CheckCheck, Forward, Reply, MoreHorizontal, Pin, Flag, Copy, Pencil, Trash2 } from "lucide-react";
 import { axiosInstance } from "@/lib/axios";
@@ -556,6 +557,10 @@ export default function MessageBubble({
                   </>
                 )}
               </span>
+            )}
+
+            {msg.text && !isEditing && (
+              <MessageTranslation messageId={msg._id} isMine={isMine} />
             )}
 
             {/* Carte d'aperçu du lien, affichée si le message contient une URL

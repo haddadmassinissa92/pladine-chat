@@ -27,6 +27,7 @@ const authRoutes = require('./routes/auth.route');
 const userRoutes = require('./routes/user.route');
 const messageRoutes = require('./routes/message.route');
 const groupRoutes = require('./routes/group.route');
+const translationRoutes = require('./routes/translation.route');
 
 
 app.disable('etag');
@@ -100,6 +101,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/groups', groupRoutes);
+app.use('/api/translation', translationRoutes);
 
 // Gérer les erreurs 404
 app.use((req, res) => {
