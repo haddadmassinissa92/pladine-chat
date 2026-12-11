@@ -26,8 +26,8 @@ export default function MessageTranslation({ messageId, isMine }: { messageId: s
       const { data } = await axiosInstance.post(`/translation/${messageId}`, { targetLanguage });
       setTranslatedText(data.translatedText);
       setSourceLanguage(data.detectedSourceLanguage || null);
-    } catch (err: any) {
-      setError(err?.response?.data?.message || "Traduction indisponible. Réessaie plus tard.");
+    } catch (err: unknown) {
+      setError((err as { response?: { data?: { message?: string } } })?.response?.data?.message || "Traduction indisponible. Réessaie plus tard.");
     } finally {
       setLoading(false);
     }
@@ -43,8 +43,8 @@ export default function MessageTranslation({ messageId, isMine }: { messageId: s
       const { data } = await axiosInstance.post(`/translation/${messageId}`, { targetLanguage: language });
       setTranslatedText(data.translatedText);
       setSourceLanguage(data.detectedSourceLanguage || null);
-    } catch (err: any) {
-      setError(err?.response?.data?.message || "Traduction indisponible. Réessaie plus tard.");
+    } catch (err: unknown) {
+      setError((err as { response?: { data?: { message?: string } } })?.response?.data?.message || "Traduction indisponible. Réessaie plus tard.");
     } finally {
       setLoading(false);
     }
