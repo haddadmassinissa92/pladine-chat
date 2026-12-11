@@ -299,13 +299,22 @@ export default function MessageInput() {
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 
     setIsSending(true);
-    await sendMessage({
+    const replySnapshot = replyingTo;
+    const result = await sendMessage({
       text,
       image: imageFile,
       audio: audioBlob,
-      replyTo: replyingTo,
+      replyTo: replySnapshot,
     });
     setIsSending(false);
+
+    // En cas d'échec, conserve le texte, les pièces jointes et le contexte
+    // de réponse afin que l'utilisateur puisse réessayer sans tout refaire.
+    if (!result?.success) {
+      window.alert(result?.message || "Impossible d'envoyer le message.");
+      return;
+    }
+
     setText("");
     clearDraft(conversationId);
     window.dispatchEvent(new Event("chatSettingsChanged"));

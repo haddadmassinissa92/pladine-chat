@@ -236,25 +236,56 @@ export const useChatStore = create((set, get) => ({
 
   // Fonction pour envoyer un message à l'utilisateur sélectionné
   sendMessage: async (data) => {
-    const { selectedUser, selectedGroup, messages } = get();
+    // Capture la conversation et la réponse au moment exact de l'envoi.
+    // L'objet replyingTo peut changer pendant la requête (ou après l'insertion
+    // d'un emoji) : on transmet donc toujours un identifiant stable.
+    const { selectedUser, selectedGroup } = get();
+    if (!selectedUser && !selectedGroup) {
+      return { success: false, message: "Aucune conversation sélectionnée." };
+    }
+
+    const conversationId = selectedGroup?._id || selectedUser?._id;
+    const replyToId = typeof data.replyTo === "string"
+      ? data.replyTo
+      : data.replyTo?._id;
+
     try {
       const formData = new FormData();
       if (data.text) formData.append("text", data.text);
       if (data.image) formData.append("image", data.image);
       if (data.audio) formData.append("image", data.audio);
-      if (data.replyTo) formData.append("replyTo", data.replyTo._id);
+      if (replyToId) formData.append("replyTo", replyToId);
       if (selectedGroup) formData.append("groupId", selectedGroup._id);
 
-      const targetId = selectedGroup ? selectedGroup._id : selectedUser._id;
-
       const res = await axiosInstance.post(
-        `/messages/send/${targetId}`,
+        `/messages/send/${conversationId}`,
         formData,
         { headers: { "Content-Type": "multipart/form-data" } },
       );
-      set({ messages: [...messages, res.data], replyingTo: null });
+
+      // Ne jamais réinjecter un message dans une autre conversation si
+      // l'utilisateur a changé de discussion pendant l'envoi.
+      const current = get();
+      const currentConversationId = current.selectedGroup?._id || current.selectedUser?._id;
+      if (currentConversationId === conversationId) {
+        const alreadyPresent = current.messages.some((message) => message._id === res.data._id);
+        if (!alreadyPresent) {
+          set({ messages: [...current.messages, res.data] });
+        }
+        // N'efface la réponse que si c'est toujours celle utilisée pour cet envoi.
+        const currentReplyId = typeof current.replyingTo === "string"
+          ? current.replyingTo
+          : current.replyingTo?._id;
+        if (currentReplyId === replyToId) set({ replyingTo: null });
+      }
+
+      return { success: true, message: res.data };
     } catch (error) {
-      console.error(error);
+      console.error("Erreur lors de l'envoi du message :", error);
+      return {
+        success: false,
+        message: error.response?.data?.message || "Impossible d'envoyer le message.",
+      };
     }
   },
 

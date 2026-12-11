@@ -16,4 +16,6 @@ const mobilePushTokenSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+mobilePushTokenSchema.index({ user: 1 });
+
 module.exports = mongoose.model('MobilePushToken', mobilePushTokenSchema);

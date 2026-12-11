@@ -9,6 +9,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../app');
 const User = require('../models/user.model');
 const Group = require('../models/group.model');
+const Message = require('../models/message.model');
 
 let mongoServer;
 
@@ -20,6 +21,7 @@ beforeAll(async () => {
 afterEach(async () => {
   await User.deleteMany();
   await Group.deleteMany();
+  await Message.deleteMany();
 });
 
 afterAll(async () => {
@@ -49,6 +51,32 @@ const createOwnerAndMember = async () => {
     memberId: memberRes.body._id,
   };
 };
+
+describe('GET /api/groups — résumé optimisé', () => {
+  it('renvoie le dernier message et le compteur non lu du groupe', async () => {
+    const { memberCookie, memberId } = await createOwnerAndMember();
+    const ownerRes = await request(app).post('/api/auth/signup').send({
+      username: 'owner2',
+      email: 'owner2@example.com',
+      password: 'password123',
+    });
+    const ownerId = ownerRes.body._id;
+    const group = await Group.create({
+      name: 'Groupe résumé',
+      members: [ownerId, memberId],
+      createdBy: ownerId,
+    });
+    await Message.create({ sender: ownerId, group: group._id, text: 'Dernier message' });
+    await Message.create({ sender: ownerId, group: group._id, text: 'Message non lu', status: 'sent' });
+
+    const response = await request(app).get('/api/groups').set('Cookie', memberCookie);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toHaveLength(1);
+    expect(response.body[0].lastMessage.text).toBe('Message non lu');
+    expect(response.body[0].unreadCount).toBe(2);
+  });
+});
 
 describe('POST /api/groups', () => {
   it('refuse une requête sans authentification', async () => {
@@ -88,7 +116,7 @@ describe('POST /api/groups', () => {
 
   describe('invitations aux groupes', () => {
     it('permet de consulter puis accepter une invitation', async () => {
-      const { ownerCookie, memberCookie, memberId } = await createOwnerAndMember();
+      const { memberCookie, memberId } = await createOwnerAndMember();
       const created = await request(app)
         .post('/api/groups')
         .set('Cookie', ownerCookie)
@@ -123,7 +151,7 @@ describe('POST /api/groups', () => {
     });
 
     it('retire une invitation refusée sans ajouter le membre', async () => {
-      const { ownerCookie, memberCookie, memberId } = await createOwnerAndMember();
+      const { memberCookie, memberId } = await createOwnerAndMember();
       const created = await request(app)
         .post('/api/groups')
         .set('Cookie', ownerCookie)

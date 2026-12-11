@@ -39,4 +39,8 @@ const scheduledMessageSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+// La tâche de fond recherche régulièrement les messages arrivés à échéance.
+scheduledMessageSchema.index({ scheduledFor: 1 });
+scheduledMessageSchema.index({ sender: 1, scheduledFor: 1 });
+
 module.exports = mongoose.model("ScheduledMessage", scheduledMessageSchema);

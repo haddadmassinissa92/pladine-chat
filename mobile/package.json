@@ -8,7 +8,8 @@
     "start:clear": "expo start --clear --lan --port 8081",
     "android": "expo start --android --lan --port 8081",
     "ios": "expo start --ios --lan --port 8081",
-    "test": "jest"
+    "test": "jest",
+    "postinstall": "node scripts/patch-rn-emoji-keyboard.js"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

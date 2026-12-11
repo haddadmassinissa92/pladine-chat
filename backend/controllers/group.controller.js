@@ -42,31 +42,73 @@ exports.createGroup = async (req, res) => {
 exports.getMyGroups = async (req, res) => {
   try {
     const Message = require("../models/message.model");
-
     const groups = await Group.find({ members: req.user._id })
       .populate("members", "username")
-      .populate("joinRequests", "username");
+      .populate("joinRequests", "username")
+      .lean();
 
-    const groupsWithLastMessage = await Promise.all(
-      groups.map(async (group) => {
-        const lastMessage = await Message.findOne({ group: group._id })
-          .sort({ createdAt: -1 })
-          .select("text image audio createdAt sender")
-          .populate("sender", "username");
+    if (groups.length === 0) return res.status(200).json([]);
 
-        const unreadCount = await Message.countDocuments({
-          group: group._id,
-          sender: { $ne: req.user._id },
-          status: { $ne: "read" },
-        });
+    const groupIds = groups.map((group) => group._id);
+    // Une agrégation pour les derniers messages et une pour les compteurs,
+    // au lieu de deux requêtes par groupe.
+    const [lastMessages, unreadCounts] = await Promise.all([
+      Message.aggregate([
+        { $match: { group: { $in: groupIds } } },
+        { $sort: { createdAt: -1, _id: -1 } },
+        { $group: { _id: "$group", message: { $first: "$$ROOT" } } },
+        {
+          $lookup: {
+            from: "users",
+            localField: "message.sender",
+            foreignField: "_id",
+            as: "senderProfile",
+          },
+        },
+        {
+          $set: {
+            "message.sender": {
+              $ifNull: [
+                { $arrayElemAt: ["$senderProfile", 0] },
+                "$message.sender",
+              ],
+            },
+          },
+        },
+        {
+          $project: {
+            _id: 1,
+            message: {
+              _id: "$message._id",
+              text: "$message.text",
+              image: "$message.image",
+              audio: "$message.audio",
+              createdAt: "$message.createdAt",
+              sender: { _id: "$message.sender._id", username: "$message.sender.username" },
+            },
+          },
+        },
+      ]),
+      Message.aggregate([
+        {
+          $match: {
+            group: { $in: groupIds },
+            sender: { $ne: req.user._id },
+            status: { $ne: "read" },
+          },
+        },
+        { $group: { _id: "$group", count: { $sum: 1 } } },
+      ]),
+    ]);
 
-        return {
-          ...group.toObject(),
-          lastMessage: lastMessage || null,
-          unreadCount,
-        };
-      }),
-    );
+    const lastMessageByGroup = new Map(lastMessages.map((item) => [item._id.toString(), item.message]));
+    const unreadCountByGroup = new Map(unreadCounts.map((item) => [item._id.toString(), item.count]));
+
+    const groupsWithLastMessage = groups.map((group) => ({
+      ...group,
+      lastMessage: lastMessageByGroup.get(group._id.toString()) || null,
+      unreadCount: unreadCountByGroup.get(group._id.toString()) || 0,
+    }));
 
     res.status(200).json(groupsWithLastMessage);
   } catch (error) {

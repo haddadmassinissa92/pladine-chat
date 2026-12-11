@@ -1,9 +1,5 @@
 // app.js
 
-// Configurer les serveurs DNS
-const dns = require("dns");
-dns.setServers(['8.8.8.8', '8.8.4.4']);
-
 // Importer les modules nécessaires
 require('dotenv').config();
 const express = require('express');

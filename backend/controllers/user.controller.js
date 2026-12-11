@@ -35,81 +35,107 @@ const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // pour joindre le dernier message privé et calcule le compteur des éléments non lus
 exports.getUsersForSidebar = async (req, res) => {
   try {
-    // Récupération de l'identifiant de l'utilisateur actif issu du middleware de session
     const loggedInUserId = req.user._id;
-
-    // Numéro de page demandé (1 par défaut), utilisé pour le défilement infini
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const skip = (page - 1) * CONTACTS_PER_PAGE;
 
-    // Liste des contacts ajoutés par l'utilisateur connecté : seuls ces
-    // profils peuvent apparaître dans sa liste de conversations
-    const currentUser = await User.findById(loggedInUserId).select("contacts");
+    const currentUser = await User.findById(loggedInUserId).select("contacts").lean();
     const contactIds = currentUser?.contacts || [];
 
-    // Construction du filtre : limité aux contacts ajoutés, et ajoute une
-    // recherche insensible à la casse sur le nom d'utilisateur ou l'email
-    // si un terme de recherche a été fourni (filtre alors ces contacts,
-    // ne cherche jamais dans l'annuaire complet des inscrits)
+    if (contactIds.length === 0) {
+      return res.status(200).json({ users: [], hasMore: false });
+    }
+
     const filter = { _id: { $in: contactIds } };
-    const search = req.query.search?.trim();
+    const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 100) : "";
     if (search) {
       const regex = new RegExp(escapeRegex(search), "i");
       filter.$or = [{ username: regex }, { email: regex }];
     }
 
-    // Tri stable par nom d'utilisateur, pour que l'ordre des pages reste
-    // cohérent d'un appel à l'autre (indispensable pour une pagination fiable)
-    // Liste blanche : on n'expose que ce dont l'interface a besoin. Avant, la fiche
-    // complète était renvoyée (jetons de réinitialisation, liste des personnes
-    // bloquées, contacts...) à tous les contacts de l'utilisateur.
     const users = await User.find(filter)
       .select("username email avatar isOnline lastSeen blockedUsers")
-      .sort({ username: 1 })
+      .sort({ username: 1, _id: 1 })
       .skip(skip)
-      .limit(CONTACTS_PER_PAGE);
+      .limit(CONTACTS_PER_PAGE)
+      .lean();
 
-    // Traitement asynchrone simultané pour enrichir chaque fiche contact avec l'historique récent
-    const usersWithLastMessage = await Promise.all(
-      users.map(async (user) => {
-        // Recherche documentaire croisée pour isoler l'élément d'échange le plus récent
-        const lastMessage = await Message.findOne({
-          $or: [
-            { sender: loggedInUserId, receiver: user._id },
-            { sender: user._id, receiver: loggedInUserId },
-          ],
-        })
-          .sort({ createdAt: -1 })
-          .select("text image audio createdAt sender");
+    if (users.length === 0) {
+      return res.status(200).json({ users: [], hasMore: false });
+    }
 
-        // Décompte précis des messages reçus de ce contact spécifique qui n'ont pas encore été ouverts
-        const unreadCount = await Message.countDocuments({
-          sender: user._id,
-          receiver: loggedInUserId,
-          status: { $ne: "read" },
-        });
+    // Avant : deux requêtes MongoDB par contact (dernier message + non lus).
+    // Maintenant : deux agrégations pour toute la page, quel que soit le
+    // nombre de contacts affichés.
+    const visibleContactIds = users.map((user) => user._id);
+    const [lastMessages, unreadCounts] = await Promise.all([
+      Message.aggregate([
+        {
+          $match: {
+            $or: [
+              { sender: loggedInUserId, receiver: { $in: visibleContactIds } },
+              { receiver: loggedInUserId, sender: { $in: visibleContactIds } },
+            ],
+          },
+        },
+        { $sort: { createdAt: -1, _id: -1 } },
+        {
+          $group: {
+            _id: {
+              $cond: [
+                { $eq: ["$sender", loggedInUserId] },
+                "$receiver",
+                "$sender",
+              ],
+            },
+            message: { $first: "$$ROOT" },
+          },
+        },
+        {
+          $project: {
+            _id: 1,
+            message: {
+              _id: "$message._id",
+              text: "$message.text",
+              image: "$message.image",
+              audio: "$message.audio",
+              createdAt: "$message.createdAt",
+              sender: "$message.sender",
+            },
+          },
+        },
+      ]),
+      Message.aggregate([
+        {
+          $match: {
+            sender: { $in: visibleContactIds },
+            receiver: loggedInUserId,
+            status: { $ne: "read" },
+          },
+        },
+        { $group: { _id: "$sender", count: { $sum: 1 } } },
+      ]),
+    ]);
 
-        // Restitution du profil enrichi des propriétés temporelles et du volume d'éléments non lus
-        // On ne révèle que le fait que CE contact m'a bloqué (l'interface en a
-        // besoin), jamais la liste des autres personnes qu'il a bloquées
-        const { blockedUsers, ...profile } = user.toObject();
-        return {
-          ...profile,
-          blockedUsers: (blockedUsers || []).filter(
-            (blockedId) => blockedId.toString() === loggedInUserId.toString(),
-          ),
-          lastMessage: lastMessage || null,
-          unreadCount,
-        };
-      }),
-    );
+    const lastMessageByContact = new Map(lastMessages.map((item) => [item._id.toString(), item.message]));
+    const unreadCountByContact = new Map(unreadCounts.map((item) => [item._id.toString(), item.count]));
 
-    // S'il y a exactement autant de résultats que la taille d'une page, il en
-    // reste probablement encore d'autres à charger
-    const hasMore = users.length === CONTACTS_PER_PAGE;
+    const usersWithLastMessage = users.map((user) => {
+      const blockedUsers = (user.blockedUsers || []).filter(
+        (blockedId) => blockedId.toString() === loggedInUserId.toString(),
+      );
+      return {
+        ...user,
+        blockedUsers,
+        lastMessage: lastMessageByContact.get(user._id.toString()) || null,
+        unreadCount: unreadCountByContact.get(user._id.toString()) || 0,
+      };
+    });
 
-    // Envoi de la structure de données finalisée destinée à alimenter la barre latérale du chat
-    res.status(200).json({ users: usersWithLastMessage, hasMore });
+    res.status(200).json({
+      users: usersWithLastMessage,
+      hasMore: users.length === CONTACTS_PER_PAGE,
+    });
   } catch (error) {
     logger.error({ err: error }, "Erreur lors de la récupération des contacts");
     res.status(500).json({ message: "Erreur serveur." });

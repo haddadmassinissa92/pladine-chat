@@ -146,4 +146,14 @@ const messageSchema = new mongoose.Schema(
 // date indiquée par expiresAt (pas de délai supplémentaire).
 messageSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
+// Indexes composites alignés sur les requêtes réellement utilisées par les
+// conversations : historique privé dans les deux sens, historique de groupe,
+// dernier message et compteur des messages non lus. Ils évitent les scans
+// complets de la collection lorsque l'historique grandit.
+messageSchema.index({ sender: 1, receiver: 1, createdAt: -1 });
+messageSchema.index({ receiver: 1, sender: 1, createdAt: -1 });
+messageSchema.index({ group: 1, createdAt: -1 });
+messageSchema.index({ receiver: 1, sender: 1, status: 1 });
+messageSchema.index({ group: 1, sender: 1, status: 1 });
+
 module.exports = mongoose.model("Message", messageSchema);

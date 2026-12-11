@@ -217,7 +217,7 @@ io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token;
     if (!token || typeof token !== "string") return next(new Error("AUTH_REQUIRED"));
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
     const user = await User.findById(decoded.userId).select("username avatar tokenVersion");
 
     // Compte supprimé, ou session révoquée (déconnexion de tous les appareils,

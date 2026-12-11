@@ -19,7 +19,7 @@ exports.protect = async (req, res, next) => {
     }
 
     // Décodage et vérification de la validité du jeton à l'aide de la clé secrète du serveur
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
 
     // Le jeton de 2 minutes réservé au socket (voir getSocketToken) ne doit
     // jamais ouvrir l'API : s'il fuite, il ne sert qu'à se connecter en temps réel

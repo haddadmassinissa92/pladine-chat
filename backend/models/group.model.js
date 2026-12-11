@@ -75,5 +75,10 @@ const groupSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+// Index sur le tableau members : utilisé pour charger les groupes d'un utilisateur.
+groupSchema.index({ members: 1 });
+// Index pour l'exploration des groupes publics/découvrables.
+groupSchema.index({ isDiscoverable: 1, createdAt: -1 });
+
 // Publication et exportation du modèle fonctionnel sous l'entité Group
 module.exports = mongoose.model("Group", groupSchema);

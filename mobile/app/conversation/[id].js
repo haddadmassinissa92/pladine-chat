@@ -59,6 +59,7 @@ function AudioMessage({ uri, mine, colors }) {
 
 export default function ConversationScreen() {
   const { id, kind, title } = useLocalSearchParams();
+  const emojiKeyboardHeight = Math.round(Math.min(screenHeight * 0.62, 460));
   const isGroup = kind === 'group';
   const user = useAuthStore((state) => state.user);
   const socket = useAuthStore((state) => state.socket);
@@ -910,8 +911,8 @@ export default function ConversationScreen() {
                   enableSearchBar
                   enableRecentlyUsed
                   expandable={false}
-                  defaultHeight="100%"
-                  expandedHeight="100%"
+                  defaultHeight={emojiKeyboardHeight}
+                  expandedHeight={emojiKeyboardHeight}
                   disableSafeArea
                   theme={{
                     container: c.surface,
