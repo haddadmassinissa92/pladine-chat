@@ -1,3 +1,5 @@
+
+
 const crypto = require('crypto');
 const TranslationCache = require('../models/translationCache.model');
 
@@ -13,18 +15,21 @@ const SUPPORTED_LANGUAGES = Object.freeze({
 });
 
 function makeCacheKey(text, targetLanguage) {
-  return crypto.createHash('sha256')
+  return crypto
+    .createHash('sha256')
     .update(`${targetLanguage}\0${text}`, 'utf8')
     .digest('hex');
 }
 
 async function translateText(text, targetLanguage) {
+  // Vérification de la langue cible
   if (!SUPPORTED_LANGUAGES[targetLanguage]) {
     const error = new Error('Langue cible non prise en charge.');
     error.status = 400;
     throw error;
   }
 
+  // Vérification du texte
   const trimmedText = String(text || '').trim();
 
   if (!trimmedText) {
@@ -33,7 +38,7 @@ async function translateText(text, targetLanguage) {
     throw error;
   }
 
-  // MyMemory limite les segments à environ 500 octets UTF-8.
+  // Limite MyMemory : environ 500 octets UTF-8
   if (Buffer.byteLength(trimmedText, 'utf8') > 480) {
     const error = new Error(
       'Ce message est trop long pour être traduit en une seule fois (480 octets maximum).'
@@ -42,6 +47,7 @@ async function translateText(text, targetLanguage) {
     throw error;
   }
 
+  // Vérification du cache MongoDB
   const cacheKey = makeCacheKey(trimmedText, targetLanguage);
 
   const cached = await TranslationCache.findOne({ cacheKey }).lean();
@@ -58,10 +64,16 @@ async function translateText(text, targetLanguage) {
   let data;
 
   try {
+    // Préparation de la requête MyMemory
     const params = new URLSearchParams({
       q: trimmedText,
       langpair: `autodetect|${targetLanguage}`,
     });
+
+    // Adresse facultative pour augmenter le quota gratuit
+    if (process.env.MYMEMORY_EMAIL) {
+      params.set('de', process.env.MYMEMORY_EMAIL.trim());
+    }
 
     const response = await fetch(
       `https://api.mymemory.translated.net/get?${params.toString()}`,
@@ -73,56 +85,76 @@ async function translateText(text, targetLanguage) {
       }
     );
 
-    if (!response.ok) {
-      const responseBody = await response.text().catch(() => '');
-
-      const diagnostic = {
-        status: response.status,
-        statusText: response.statusText,
-        responseBody: responseBody.slice(0, 1000),
-        targetLanguage,
-        textLength: trimmedText.length,
-        textBytes: Buffer.byteLength(trimmedText, 'utf8'),
-      };
-
-      console.error(
-        '[TRANSLATION][MyMemory] Réponse HTTP non valide:',
-        diagnostic
+    // Lire la réponse même si HTTP renvoie une erreur
+    try {
+      data = await response.json();
+    } catch {
+      const error = new Error(
+        'Le service de traduction a renvoyé une réponse invalide.'
       );
-
-      throw new Error(
-        `MyMemory HTTP ${response.status} ${response.statusText}`
-      );
+      error.status = 502;
+      throw error;
     }
 
-    data = await response.json();
+    // Gestion explicite du quota quotidien
+    if (
+      response.status === 429 ||
+      Number(data?.responseStatus) === 429
+    ) {
+      console.warn(
+        '[TRANSLATION][MyMemory] Quota quotidien épuisé.',
+        {
+          targetLanguage,
+          textLength: trimmedText.length,
+          textBytes: Buffer.byteLength(trimmedText, 'utf8'),
+        }
+      );
+
+      const error = new Error(
+        'Le quota quotidien du service de traduction est atteint. Réessaie dans 24 heures.'
+      );
+
+      error.status = 429;
+      throw error;
+    }
+
+    // Autres erreurs HTTP
+    if (!response.ok) {
+      console.error('[TRANSLATION][MyMemory] Erreur HTTP :', {
+        status: response.status,
+        targetLanguage,
+      });
+
+      const error = new Error(
+        'Le service de traduction est momentanément indisponible. Réessaie plus tard.'
+      );
+
+      error.status = 502;
+      throw error;
+    }
 
   } catch (cause) {
-    // Ne jamais journaliser le texte du message :
-    // il peut contenir des données privées.
-    console.error(
-      '[TRANSLATION][MyMemory] Échec de la requête:',
-      {
-        name: cause?.name || 'Error',
-        message: cause?.message || String(cause),
-        code: cause?.code || null,
-        targetLanguage,
-        textLength: trimmedText.length,
-        textBytes: Buffer.byteLength(trimmedText, 'utf8'),
-        timeoutMs: 10000,
-      }
-    );
+    // Ne pas transformer les erreurs déjà identifiées
+    if (cause.status) {
+      throw cause;
+    }
+
+    console.error('[TRANSLATION][MyMemory] Échec de la requête :', {
+      name: cause.name,
+      message: cause.message,
+      targetLanguage,
+    });
 
     const error = new Error(
-      'Le service de traduction est momentanément indisponible. Réessaie plus tard.'
+      'Impossible de contacter le service de traduction. Réessaie plus tard.'
     );
 
     error.status = 502;
     error.cause = cause;
-
     throw error;
   }
 
+  // Vérification de la traduction retournée
   const translatedText = data?.responseData?.translatedText;
 
   if (
@@ -130,26 +162,12 @@ async function translateText(text, targetLanguage) {
     typeof translatedText !== 'string' ||
     !translatedText.trim()
   ) {
-    console.error(
-      '[TRANSLATION][MyMemory] Réponse API sans traduction valide:',
-      {
-        responseStatus: data?.responseStatus ?? null,
-        responseDetails: data?.responseDetails || null,
-        quotaFinished: data?.quotaFinished ?? null,
-        targetLanguage,
-        textLength: trimmedText.length,
-        textBytes: Buffer.byteLength(trimmedText, 'utf8'),
-      }
-    );
-
     const error = new Error(
       data?.responseDetails ||
       'Aucune traduction disponible pour ce message.'
     );
 
-    error.status =
-      Number(data?.responseStatus) === 429 ? 429 : 502;
-
+    error.status = 502;
     throw error;
   }
 
@@ -161,8 +179,7 @@ async function translateText(text, targetLanguage) {
     provider: 'mymemory',
   };
 
-  // Cache limité dans le temps :
-  // ne conserve pas les traductions indéfiniment.
+  // Enregistrement du résultat dans MongoDB pendant 30 jours
   await TranslationCache.updateOne(
     { cacheKey },
     {
@@ -175,13 +192,10 @@ async function translateText(text, targetLanguage) {
       },
     },
     { upsert: true }
-  ).catch((cacheError) => {
-    console.error(
-      '[TRANSLATION][Cache] Échec de l’enregistrement du cache:',
-      {
-        name: cacheError?.name || 'Error',
-        message: cacheError?.message || String(cacheError),
-      }
+  ).catch((error) => {
+    console.warn(
+      "[TRANSLATION][CACHE] Impossible d'enregistrer la traduction :",
+      error.message
     );
   });
 
