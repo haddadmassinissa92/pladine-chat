@@ -1535,11 +1535,11 @@ export default function ChatContainer() {
               <div
                 key={msg._id}
                 id={msg._id}
-                className={
+                className={`w-full ${
                   highlightedMessageId === msg._id
                     ? "rounded-2xl ring-2 ring-amber-400 transition-all"
                     : ""
-                }
+                }`}
               >
                 {showDateSeparator && (
                   <div className="flex justify-center my-3">

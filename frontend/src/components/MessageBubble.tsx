@@ -450,8 +450,8 @@ export default function MessageBubble({
   );
 
   return (
-    <div className={`relative flex flex-col ${isMine ? "items-end" : "items-start"}`}>
-      <div className={`relative flex items-center gap-1 group ${isMine ? "flex-row-reverse" : "flex-row"}`}>
+    <div className={`group relative flex w-full flex-col ${isMine ? "items-end" : "items-start"}`}>
+      <div className={`relative flex w-full items-center gap-1 ${isMine ? "flex-row-reverse" : "flex-row"}`}>
         {isEditing ? (
           <div className="flex gap-2 items-center">
             <input
