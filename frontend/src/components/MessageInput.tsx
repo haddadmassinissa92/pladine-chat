@@ -481,7 +481,8 @@ export default function MessageInput() {
             aria-label="Écrire un message"
             value={text}
             onChange={handleChange}
-            className="flex-1 min-w-0 min-h-9 bg-transparent border-0 rounded-none outline-none ring-0 shadow-none focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0 text-sm placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+            className="flex-1 min-w-0 bg-transparent !border-0 !outline-none !ring-0 !shadow-none focus:!border-0 focus:!outline-none focus:!ring-0 focus-visible:!outline-none focus-visible:!ring-0 text-sm placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+            style={{ border: "none", outline: "none", boxShadow: "none" }}
           />
 
           <button
