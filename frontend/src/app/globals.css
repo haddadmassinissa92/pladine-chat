@@ -128,3 +128,38 @@ body {
 .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background-color: rgb(113 113 122 / 0.8);
 }
+
+
+/* Phase 4.3 — interactions accessibles et surfaces adaptatives */
+:where(button, a, input, textarea, select, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+/* Les fenêtres restent utilisables lorsque leur contenu dépasse la hauteur
+   disponible, notamment sur les petits écrans et avec le clavier mobile. */
+.fixed.inset-0[class*="bg-black/"] {
+  overscroll-behavior: contain;
+}
+
+.fixed.inset-0[class*="bg-black/"] > div {
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.custom-scrollbar {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

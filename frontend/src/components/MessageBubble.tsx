@@ -737,7 +737,7 @@ export default function MessageBubble({
                 className="fixed inset-0 z-10"
                 onClick={() => setShowSeenBy(false)}
               />
-              <div className="absolute z-20 right-0 bottom-full mb-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 text-sm w-44 text-left">
+              <div className="absolute z-20 right-0 bottom-full mb-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 text-sm w-44 max-w-[calc(100vw-2rem)] max-h-[min(60vh,calc(100dvh-2rem))] overflow-y-auto overscroll-contain custom-scrollbar text-left">
                 {msg.readBy!.map((userId) => {
                   const member = groupMembers.find((m) => m._id === userId);
                   return (

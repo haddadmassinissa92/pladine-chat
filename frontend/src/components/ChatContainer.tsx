@@ -1025,7 +1025,7 @@ export default function ChatContainer() {
                   className="fixed inset-0 z-10"
                   onClick={() => setShowUserMenu(false)}
                 />
-                <div className="absolute right-0 z-20 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 text-sm w-48 max-h-[70vh] overflow-y-auto custom-scrollbar">
+                <div className="absolute right-0 z-20 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 text-sm w-48 max-w-[calc(100vw-2rem)] max-h-[min(70vh,calc(100dvh-2rem))] overflow-y-auto overscroll-contain custom-scrollbar">
                   <p className="px-4 pt-1 pb-1 text-[10px] font-semibold text-zinc-400 uppercase">
                     Affichage
                   </p>
@@ -1195,7 +1195,7 @@ export default function ChatContainer() {
                   className="fixed inset-0 z-10"
                   onClick={() => setShowGroupMenu(false)}
                 />
-                <div className="absolute right-0 z-20 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 text-sm w-52 max-h-[70vh] overflow-y-auto custom-scrollbar">
+                <div className="absolute right-0 z-20 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 text-sm w-52 max-w-[calc(100vw-2rem)] max-h-[min(70vh,calc(100dvh-2rem))] overflow-y-auto overscroll-contain custom-scrollbar">
                   <p className="px-4 pt-1 pb-1 text-[10px] font-semibold text-zinc-400 uppercase">
                     Affichage
                   </p>

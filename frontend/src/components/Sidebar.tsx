@@ -1301,7 +1301,7 @@ export default function Sidebar() {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-bold mb-3">Conversations masquées</h3>
-            <div className="custom-scrollbar max-h-64 overflow-y-auto flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto flex flex-col gap-1">
               {hiddenUsers.length === 0 && hiddenGroups.length === 0 && (
                 <p className="text-sm text-zinc-400">Aucune conversation masquée.</p>
               )}
@@ -1373,7 +1373,7 @@ export default function Sidebar() {
               onChange={(e) => setGroupName(e.target.value)}
               className="w-full border border-zinc-300 dark:border-zinc-700 rounded-lg px-3 py-2 mb-3 bg-transparent text-sm"
             />
-            <div className="custom-scrollbar max-h-48 overflow-y-auto mb-3">
+            <div className="custom-scrollbar overscroll-contain max-h-48 overflow-y-auto mb-3">
               {users.map((user: User) => (
                 <label
                   key={user._id}
@@ -1870,7 +1870,7 @@ export default function Sidebar() {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-bold mb-3">Notifications coupées</h3>
-            <div className="custom-scrollbar max-h-64 overflow-y-auto flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto flex flex-col gap-1">
               {mutedUsers.length === 0 && mutedGroups.length === 0 && (
                 <p className="text-sm text-zinc-400">
                   Aucune conversation en sourdine.
@@ -1939,7 +1939,7 @@ export default function Sidebar() {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-bold mb-3">Demandes envoyées</h3>
-            <div className="custom-scrollbar max-h-64 overflow-y-auto flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto flex flex-col gap-1">
               {sentContactRequests.length === 0 && (
                 <p className="text-sm text-zinc-400">
                   Aucune demande en attente.
@@ -1987,7 +1987,7 @@ export default function Sidebar() {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-bold mb-3">Utilisateurs bloqués</h3>
-            <div className="custom-scrollbar max-h-64 overflow-y-auto flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto flex flex-col gap-1">
               {blockedUsersList.length === 0 && (
                 <p className="text-sm text-zinc-400">
                   Tu n&apos;as bloqué personne.
@@ -2100,7 +2100,7 @@ export default function Sidebar() {
               <h3 className="font-bold truncate">{quickReplyTarget.name}</h3>
             </div>
 
-            <div className="custom-scrollbar max-h-48 overflow-y-auto mb-3 flex flex-col gap-1.5 bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2">
+            <div className="custom-scrollbar overscroll-contain max-h-48 overflow-y-auto mb-3 flex flex-col gap-1.5 bg-zinc-50 dark:bg-zinc-800/50 rounded-lg p-2">
               {isLoadingQuickReply && (
                 <p className="text-sm text-zinc-400 text-center py-4">Chargement...</p>
               )}
@@ -2316,7 +2316,7 @@ export default function Sidebar() {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-bold mb-3">Messages programmés</h3>
-            <div className="custom-scrollbar max-h-80 overflow-y-auto flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-80 overflow-y-auto flex flex-col gap-1">
               {scheduledMessages.length === 0 && (
                 <p className="text-sm text-zinc-400">
                   Aucun message programmé pour le moment.
@@ -2382,7 +2382,7 @@ export default function Sidebar() {
               Envoie un même message à plusieurs contacts d&apos;un coup :
               chacun le reçoit en privé, sans savoir qui d&apos;autre l&apos;a reçu.
             </p>
-            <div className="custom-scrollbar max-h-64 overflow-y-auto flex flex-col gap-1 mb-3">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto flex flex-col gap-1 mb-3">
               {broadcastListsData.length === 0 && (
                 <p className="text-sm text-zinc-400">
                   Aucune liste de diffusion pour le moment.
@@ -2461,7 +2461,7 @@ export default function Sidebar() {
               className="w-full border border-zinc-300 dark:border-zinc-700 rounded-lg px-3 py-2 mb-3 bg-transparent text-sm"
             />
             <p className="text-xs text-zinc-400 uppercase mb-1">Contacts</p>
-            <div className="custom-scrollbar max-h-48 overflow-y-auto mb-3">
+            <div className="custom-scrollbar overscroll-contain max-h-48 overflow-y-auto mb-3">
               {users.map((user: User) => (
                 <label
                   key={user._id}
@@ -2644,7 +2644,7 @@ export default function Sidebar() {
               onChange={(e) => handleAddContactSearchChange(e.target.value)}
               className="w-full border border-zinc-300 dark:border-zinc-700 rounded-full px-4 py-2 bg-zinc-100 dark:bg-zinc-800 text-sm mb-3"
             />
-            <div className="custom-scrollbar max-h-64 overflow-y-auto mb-3 flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto mb-3 flex flex-col gap-1">
               {isDiscovering && (
                 <p className="text-sm text-zinc-400">Recherche...</p>
               )}
@@ -2731,7 +2731,7 @@ export default function Sidebar() {
                 </button>
               ))}
             </div>
-            <div className="custom-scrollbar max-h-96 overflow-y-auto flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-96 overflow-y-auto flex flex-col gap-1">
               {isGlobalSearching && (
                 <p className="text-sm text-zinc-400 text-center py-4">Recherche...</p>
               )}
@@ -2811,7 +2811,7 @@ export default function Sidebar() {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm">
             <h3 className="font-bold mb-3">Découvrir des groupes</h3>
-            <div className="custom-scrollbar max-h-64 overflow-y-auto mb-3 flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto mb-3 flex flex-col gap-1">
               {isLoadingDiscoverableGroups && (
                 <p className="text-sm text-zinc-400">Chargement...</p>
               )}
@@ -2889,7 +2889,7 @@ export default function Sidebar() {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm">
             <h3 className="font-bold mb-3">Fond d&apos;écran</h3>
-            <div className="custom-scrollbar max-h-64 overflow-y-auto flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto flex flex-col gap-1">
               {WALLPAPERS.map((w, index) => (
                 <div key={w.id}>
                   {w.category !== WALLPAPERS[index - 1]?.category && (
@@ -2930,7 +2930,7 @@ export default function Sidebar() {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm">
             <h3 className="font-bold mb-3">Sonnerie d&apos;appel</h3>
-            <div className="custom-scrollbar max-h-64 overflow-y-auto flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto flex flex-col gap-1">
               {RINGTONES.map((r) => (
                 <div
                   key={r.id}
@@ -2982,7 +2982,7 @@ export default function Sidebar() {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm">
             <h3 className="font-bold mb-3">Notification</h3>
-            <div className="custom-scrollbar max-h-64 overflow-y-auto flex flex-col gap-1">
+            <div className="custom-scrollbar overscroll-contain max-h-64 overflow-y-auto flex flex-col gap-1">
               {NOTIFICATION_SOUNDS.map((s) => (
                 <div
                   key={s.id}

@@ -591,10 +591,13 @@ export default function MessageInput() {
           onClick={() => setShowScheduleModal(false)}
         >
           <div
-            className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="schedule-message-title"
+            className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="font-bold mb-3">Programmer l&apos;envoi</h3>
+            <h3 id="schedule-message-title" className="font-bold mb-3">Programmer l&apos;envoi</h3>
             <input
               type="datetime-local"
               autoFocus
