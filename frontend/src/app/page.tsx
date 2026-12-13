@@ -35,7 +35,7 @@ export default function Home() {
   return (
     <div className="relative h-screen h-dvh overflow-hidden sm:flex">
       <div
-        className={`absolute inset-0 sm:relative sm:w-72 transition-transform duration-300 ease-in-out ${
+        className={`absolute inset-0 min-w-0 overflow-hidden sm:relative sm:w-72 sm:min-w-0 sm:flex-none transition-transform duration-300 ease-in-out ${
           hasSelection ? "-translate-x-full sm:translate-x-0" : "translate-x-0"
         }`}
       >
@@ -43,7 +43,7 @@ export default function Home() {
       </div>
 
       <div
-        className={`absolute inset-0 sm:relative sm:flex-1 transition-transform duration-300 ease-in-out ${
+        className={`absolute inset-0 min-w-0 overflow-hidden sm:relative sm:min-w-0 sm:flex-1 transition-transform duration-300 ease-in-out ${
           hasSelection ? "translate-x-0" : "translate-x-full sm:translate-x-0"
         }`}
       >

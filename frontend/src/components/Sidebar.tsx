@@ -950,19 +950,19 @@ export default function Sidebar() {
   void settingsVersion; // force le recalcul ci-dessus à chaque changement
 
   return (
-    <aside className="w-full h-full border-r border-zinc-200 dark:border-zinc-800 flex flex-col">
+    <aside className="w-full h-full min-w-0 overflow-x-hidden border-r border-zinc-200 dark:border-zinc-800 flex flex-col">
       <CallModal />
-      <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-pink-600 text-white flex items-center justify-center font-bold text-sm">
+      <div className="min-w-0 w-full px-2 py-3 sm:px-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-1 overflow-hidden">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="w-8 h-8 shrink-0 rounded-lg bg-pink-600 text-white flex items-center justify-center font-bold text-sm">
             P
           </div>
-          <h2 className="font-bold text-lg">PladiChat</h2>
+          <h2 className="min-w-0 whitespace-nowrap font-bold text-lg">PladiChat</h2>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             onClick={() => setShowAddContact(true)}
-            className="relative w-9 h-9 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
+            className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Ajouter un contact"
             title="Ajouter un contact"
           >
@@ -975,7 +975,7 @@ export default function Sidebar() {
           </button>
           <button
             onClick={handleOpenDiscoverGroups}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
+            className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Découvrir des groupes"
             title="Découvrir des groupes"
           >
@@ -983,7 +983,7 @@ export default function Sidebar() {
           </button>
           <button
             onClick={() => setShowGlobalSearch(true)}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Rechercher dans mes messages"
             title="Rechercher dans mes messages"
           >
@@ -991,7 +991,7 @@ export default function Sidebar() {
           </button>
           <button
             onClick={() => setShowCreateGroup(true)}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Créer un groupe"
             title="Créer un groupe"
           >
