@@ -481,7 +481,7 @@ export default function MessageInput() {
             aria-label="Écrire un message"
             value={text}
             onChange={handleChange}
-            className="flex-1 min-w-0 bg-transparent outline-none text-sm placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+            className="flex-1 min-w-0 min-h-9 bg-transparent border-0 rounded-none outline-none ring-0 shadow-none focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0 text-sm placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
           />
 
           <button
@@ -591,13 +591,10 @@ export default function MessageInput() {
           onClick={() => setShowScheduleModal(false)}
         >
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="schedule-message-title"
-            className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain"
+            className="bg-white dark:bg-zinc-900 rounded-2xl p-4 w-full max-w-sm"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 id="schedule-message-title" className="font-bold mb-3">Programmer l&apos;envoi</h3>
+            <h3 className="font-bold mb-3">Programmer l&apos;envoi</h3>
             <input
               type="datetime-local"
               autoFocus
