@@ -451,7 +451,7 @@ export default function MessageBubble({
 
   return (
     <div className={`relative flex flex-col ${isMine ? "items-end" : "items-start"}`}>
-      <div className="relative flex group">
+      <div className={`relative flex items-center gap-1 group ${isMine ? "flex-row-reverse" : "flex-row"}`}>
         {isEditing ? (
           <div className="flex gap-2 items-center">
             <input
@@ -628,38 +628,42 @@ export default function MessageBubble({
 
         {/* Bouton discret pour réagir, visible au survol (desktop) */}
         {!isEditing && (
-          <div
-            className={`absolute z-20 bottom-full mb-1 flex items-center gap-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg p-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition ${
-              isMine ? "right-0" : "left-0"
-            }`}
-          >
-            <button
-              onClick={handleReply}
-              className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600"
-              aria-label="Répondre au message"
-              title="Répondre"
+          <div className="relative z-20 w-0 shrink-0 self-stretch">
+            <div
+              role="toolbar"
+              aria-label="Actions du message"
+              className={`absolute top-1/2 -translate-y-1/2 flex items-center gap-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg p-1 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity duration-150 ${
+                isMine ? "right-2" : "left-2"
+              }`}
             >
-              <Reply size={17} strokeWidth={2} />
-            </button>
-            <button
-              onClick={toggleQuickReactions}
-              className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600"
-              aria-label="Réagir"
-              title="Réagir"
-            >
-              <SmilePlus size={17} strokeWidth={2} />
-            </button>
-            <button
-              onClick={() => {
-                if (showMenu) closeMessageActions();
-                else openMessageMenu();
-              }}
-              className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600"
-              aria-label="Plus d'actions"
-              title="Plus d'actions"
-            >
-              <MoreHorizontal size={17} strokeWidth={2} />
-            </button>
+              <button
+                onClick={handleReply}
+                className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600"
+                aria-label="Répondre au message"
+                title="Répondre"
+              >
+                <Reply size={17} strokeWidth={2} />
+              </button>
+              <button
+                onClick={toggleQuickReactions}
+                className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600"
+                aria-label="Réagir"
+                title="Réagir"
+              >
+                <SmilePlus size={17} strokeWidth={2} />
+              </button>
+              <button
+                onClick={() => {
+                  if (showMenu) closeMessageActions();
+                  else openMessageMenu();
+                }}
+                className="p-1.5 rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-accent-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600"
+                aria-label="Plus d'actions"
+                title="Plus d'actions"
+              >
+                <MoreHorizontal size={17} strokeWidth={2} />
+              </button>
+            </div>
           </div>
         )}
       </div>
