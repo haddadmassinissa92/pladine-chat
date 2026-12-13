@@ -349,14 +349,14 @@ export default function MessageInput() {
       className="relative border-t border-zinc-200 dark:border-zinc-800"
     >
       {replyingTo && (
-        <div className="px-4 py-2 flex items-center justify-between bg-zinc-100 dark:bg-zinc-800 text-sm">
-          <div className="truncate">
+        <div className="mx-3 mt-2 px-3 py-2 flex items-center justify-between gap-2 rounded-xl border-l-2 border-accent-600 bg-accent-50/70 dark:bg-accent-950/30 text-sm">
+          <div className="min-w-0 truncate">
             <span className="text-zinc-400">Réponse à : </span>
             {replyingTo.text}
           </div>
           <button
             onClick={() => setReplyingTo(null)}
-            className="ml-2 text-zinc-400 hover:text-zinc-600"
+            className="ml-2 w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 dark:hover:text-zinc-200 dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Annuler la réponse"
           >
             <X size={16} strokeWidth={2} />
@@ -367,7 +367,7 @@ export default function MessageInput() {
       {/* Aperçu de lien en direct, pendant la frappe (avant l'envoi) */}
       {(linkPreview || isLoadingLinkPreview) && (
         <div className="px-4 pt-2">
-          <div className="relative flex items-center gap-2 bg-zinc-100 dark:bg-zinc-800 rounded-xl p-2 pr-8">
+          <div className="relative flex items-center gap-2 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl p-2 pr-9">
             {isLoadingLinkPreview && !linkPreview ? (
               <p className="text-xs text-zinc-400 px-1 py-1">Chargement de l&apos;aperçu...</p>
             ) : (
@@ -404,7 +404,7 @@ export default function MessageInput() {
                 setLinkPreview(null);
               }}
               aria-label="Retirer l'aperçu du lien"
-              className="absolute top-1.5 right-1.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+              className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 dark:hover:text-zinc-200 dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             >
               <X size={14} strokeWidth={2} />
             </button>
@@ -418,7 +418,7 @@ export default function MessageInput() {
             <button
               type="button"
               onClick={removeImage}
-              className="absolute top-2 right-2 z-10 bg-black/60 text-white rounded-full w-7 h-7 flex items-center justify-center"
+              className="absolute top-2 right-2 z-10 bg-black/65 text-white rounded-full w-8 h-8 flex items-center justify-center hover:bg-black/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               aria-label="Retirer l'image"
             >
               <X size={16} strokeWidth={2.5} />
@@ -443,12 +443,12 @@ export default function MessageInput() {
           <audio
             controls
             src={URL.createObjectURL(audioBlob)}
-            className="h-8"
+            className="h-9 min-w-0 flex-1"
           />
           <button
             type="button"
             onClick={removeAudio}
-            className="text-zinc-400 hover:text-zinc-600"
+            className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Retirer l'audio"
           >
             <X size={16} strokeWidth={2} />
@@ -456,8 +456,8 @@ export default function MessageInput() {
         </div>
       )}
 
-      <div className="relative p-3 flex items-end gap-2">
-        <div className="flex-1 min-w-0 flex items-center gap-2 border border-zinc-300 dark:border-zinc-700 rounded-full px-3 py-2 bg-transparent">
+      <div className="relative p-2 sm:p-3 flex items-end gap-2">
+        <div className="flex-1 min-w-0 flex items-center gap-1 sm:gap-2 border border-zinc-300 dark:border-zinc-700 rounded-full px-2 sm:px-3 py-1.5 sm:py-2 bg-white/70 dark:bg-zinc-900/60 focus-within:border-accent-600 focus-within:ring-2 focus-within:ring-accent-600/15 transition-colors">
           <input
             type="file"
             accept="image/*"
@@ -468,7 +468,7 @@ export default function MessageInput() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="text-zinc-500 hover:text-accent-600 transition shrink-0"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Ajouter une image"
           >
             <ImageIcon size={22} strokeWidth={2} />
@@ -478,15 +478,16 @@ export default function MessageInput() {
             type="text"
             ref={textInputRef}
             placeholder="Écris un message..."
+            aria-label="Écrire un message"
             value={text}
             onChange={handleChange}
-            className="flex-1 min-w-0 bg-transparent outline-none text-sm"
+            className="flex-1 min-w-0 bg-transparent outline-none text-sm placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
           />
 
           <button
             type="button"
             onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-            className="shrink-0 text-zinc-500 hover:text-accent-600 transition"
+            className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Ajouter un emoji"
           >
             <Smile size={22} strokeWidth={2} />
@@ -495,10 +496,10 @@ export default function MessageInput() {
           <button
             type="button"
             onClick={isRecording ? stopRecording : startRecording}
-            className={`shrink-0 transition ${
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600 ${
               isRecording
-                ? "text-red-600 animate-pulse"
-                : "text-zinc-500 hover:text-accent-600"
+                ? "text-red-600 bg-red-50 dark:bg-red-950/40 animate-pulse"
+                : "text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40"
             }`}
             aria-label="Enregistrer un message audio"
           >
@@ -509,7 +510,7 @@ export default function MessageInput() {
             type="button"
             onClick={() => setShowScheduleModal(true)}
             disabled={!text.trim() || !!imageFile || !!audioBlob}
-            className="shrink-0 text-zinc-500 hover:text-accent-600 transition disabled:opacity-30 disabled:hover:text-zinc-500"
+            className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors disabled:opacity-30 disabled:hover:text-zinc-500 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Programmer l'envoi"
             title="Programmer l'envoi (texte uniquement)"
           >
@@ -521,7 +522,7 @@ export default function MessageInput() {
           type="submit"
           disabled={isSending}
           aria-label="Envoyer"
-          className="bg-accent-600 text-white rounded-full w-11 h-11 flex items-center justify-center hover:bg-accent-700 transition disabled:opacity-50 shrink-0"
+          className="bg-accent-600 text-white rounded-full w-11 h-11 flex items-center justify-center hover:bg-accent-700 hover:shadow-md hover:shadow-accent-600/20 active:scale-95 transition-all disabled:opacity-50 disabled:hover:shadow-none shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950"
         >
           <SendHorizontal size={20} strokeWidth={2} />
         </button>

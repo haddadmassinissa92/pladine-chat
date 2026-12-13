@@ -962,7 +962,7 @@ export default function Sidebar() {
         <div className="flex items-center gap-3">
           <button
             onClick={() => setShowAddContact(true)}
-            className="relative text-zinc-600 dark:text-zinc-300 hover:text-accent-600 transition"
+            className="relative w-9 h-9 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Ajouter un contact"
             title="Ajouter un contact"
           >
@@ -975,7 +975,7 @@ export default function Sidebar() {
           </button>
           <button
             onClick={handleOpenDiscoverGroups}
-            className="text-zinc-600 dark:text-zinc-300 hover:text-accent-600 transition"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Découvrir des groupes"
             title="Découvrir des groupes"
           >
@@ -983,7 +983,7 @@ export default function Sidebar() {
           </button>
           <button
             onClick={() => setShowGlobalSearch(true)}
-            className="text-zinc-600 dark:text-zinc-300 hover:text-accent-600 transition"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Rechercher dans mes messages"
             title="Rechercher dans mes messages"
           >
@@ -991,8 +991,9 @@ export default function Sidebar() {
           </button>
           <button
             onClick={() => setShowCreateGroup(true)}
-            className="text-zinc-600 dark:text-zinc-300 hover:text-accent-600 transition"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-accent-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Créer un groupe"
+            title="Créer un groupe"
           >
             <Plus size={22} strokeWidth={2} />
           </button>
@@ -1003,9 +1004,10 @@ export default function Sidebar() {
         <input
           type="text"
           placeholder="Rechercher parmi mes contacts..."
+          aria-label="Rechercher parmi mes contacts et groupes"
           value={search}
           onChange={(e) => handleSearchChange(e.target.value)}
-          className="w-full border border-zinc-300 dark:border-zinc-700 rounded-full px-4 py-2 bg-zinc-100 dark:bg-zinc-800 text-sm"
+          className="w-full border border-zinc-300 dark:border-zinc-700 rounded-full px-4 py-2 bg-zinc-100 dark:bg-zinc-800 text-sm outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-accent-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-900"
         />
       </div>
 
@@ -1040,9 +1042,10 @@ export default function Sidebar() {
             }
             onTouchEnd={handleQuickReplyLongPressEnd}
             onTouchMove={handleQuickReplyLongPressEnd}
-            className={`group w-full flex items-center gap-3 p-3 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition cursor-pointer ${
+            aria-pressed={selectedGroup?._id === group._id}
+            className={`group w-full flex items-center gap-3 p-3 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-600 ${
               selectedGroup?._id === group._id
-                ? "bg-zinc-100 dark:bg-zinc-800"
+                ? "bg-accent-50 dark:bg-accent-950/40 ring-1 ring-inset ring-accent-600/30"
                 : ""
             }`}
           >
@@ -1187,9 +1190,10 @@ export default function Sidebar() {
               }
               onTouchEnd={handleQuickReplyLongPressEnd}
               onTouchMove={handleQuickReplyLongPressEnd}
-              className={`group w-full flex items-center gap-3 p-3 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition cursor-pointer ${
+              aria-pressed={selectedUser?._id === user._id}
+              className={`group w-full flex items-center gap-3 p-3 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-600 ${
                 selectedUser?._id === user._id
-                  ? "bg-zinc-100 dark:bg-zinc-800"
+                  ? "bg-accent-50 dark:bg-accent-950/40 ring-1 ring-inset ring-accent-600/30"
                   : ""
               }`}
             >
