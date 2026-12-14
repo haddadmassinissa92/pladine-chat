@@ -45,6 +45,11 @@ describe('POST /api/auth/signup', () => {
     expect(res.statusCode).toBe(201);
     expect(res.body.username).toBe('testuser');
     expect(res.body.email).toBe('test@example.com');
+    expect(res.body.verificationRequired).toBe(true);
+    expect(res.body.accessToken).toBeUndefined();
+    const createdUser = await User.findOne({ email: 'test@example.com' });
+    expect(createdUser.isVerified).toBe(false);
+    expect(createdUser.verificationToken).toBeTruthy();
     // Le mot de passe (même haché) ne doit jamais être renvoyé au client
     expect(res.body.password).toBeUndefined();
   });
@@ -125,9 +130,15 @@ describe('PUT /api/users/username', () => {
         password: 'password123',
       });
 
+    const createdUser = await User.findOne({ email: 'rename@example.com' });
+    createdUser.isVerified = true;
+    await createdUser.save();
+    const login = await request(app).post('/api/auth/login')
+      .set('X-Client-Platform', 'mobile')
+      .send({ email: 'rename@example.com', password: 'password123' });
     const res = await request(app)
       .put('/api/users/username')
-      .set('Authorization', `Bearer ${signup.body.accessToken}`)
+      .set('Authorization', `Bearer ${login.body.accessToken}`)
       .send({ username: 'Haddad   Massinissa' });
 
     expect(res.statusCode).toBe(200);
@@ -143,6 +154,17 @@ describe('POST /api/auth/login', () => {
       email: 'login@example.com',
       password: 'password123',
     });
+    await User.updateOne({ email: 'login@example.com' }, { $set: { isVerified: true } });
+  });
+
+  it('refuse la connexion tant que l’adresse email n’est pas confirmée', async () => {
+    await User.updateOne({ email: 'login@example.com' }, { $set: { isVerified: false } });
+    const res = await request(app).post('/api/auth/login').send({
+      email: 'login@example.com', password: 'password123',
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.body.needsVerification).toBe(true);
+    expect(res.headers['set-cookie']).toBeUndefined();
   });
 
   it('connecte avec les bons identifiants et pose un cookie de session', async () => {

@@ -57,6 +57,7 @@ async function sendVerificationEmail(user, token) {
     });
   } catch (error) {
     logger.error({ err: error }, "Erreur lors de l'envoi de l'email de vérification");
+    throw error;
   }
 }
 
@@ -87,6 +88,7 @@ async function sendPasswordResetEmail(user, token) {
     });
   } catch (error) {
     logger.error({ err: error }, "Erreur lors de l'envoi de l'email de réinitialisation");
+    throw error;
   }
 }
 

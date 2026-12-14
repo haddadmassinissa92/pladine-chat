@@ -218,11 +218,17 @@ io.use(async (socket, next) => {
     if (!token || typeof token !== "string") return next(new Error("AUTH_REQUIRED"));
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-    const user = await User.findById(decoded.userId).select("username avatar tokenVersion");
+    // Le jeton web temporaire doit être explicitement destiné au socket.
+    // Les jetons de session Bearer natifs restent acceptés pour l'application mobile.
+    if (decoded.purpose && decoded.purpose !== "socket") {
+      return next(new Error("AUTH_INVALID"));
+    }
+    const user = await User.findById(decoded.userId).select("username avatar tokenVersion isVerified");
 
-    // Compte supprimé, ou session révoquée (déconnexion de tous les appareils,
-    // changement de mot de passe) : connexion refusée
-    if (!user || decoded.tokenVersion !== user.tokenVersion) {
+    // Compte supprimé, non vérifié ou session révoquée : connexion refusée.
+    // isVerified === false évite de bloquer les anciens comptes historiques
+    // dont le champ n'existait pas encore.
+    if (!user || user.isVerified === false || decoded.tokenVersion !== user.tokenVersion) {
       return next(new Error("AUTH_INVALID"));
     }
 

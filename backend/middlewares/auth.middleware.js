@@ -35,6 +35,12 @@ exports.protect = async (req, res, next) => {
       return res.status(401).json({ message: 'Utilisateur introuvable.' });
     }
 
+    // Les comptes explicitement non vérifiés ne peuvent accéder aux routes privées.
+    // Les anciens documents sans champ isVerified restent compatibles.
+    if (user.isVerified === false) {
+      return res.status(403).json({ message: "Confirme ton adresse email pour accéder à ton compte.", needsVerification: true });
+    }
+
     // Bloc de sécurité : le jeton a été émis avant un "Déconnexion de tous les
     // appareils" ou un changement de mot de passe : il est périmé même s'il n'a
     // pas expiré, et la reconnexion est exigée

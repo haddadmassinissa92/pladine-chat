@@ -42,24 +42,12 @@ const authResponse = (req, user, token) => ({
   ...(req.get("x-client-platform") === "mobile" ? { accessToken: token } : {}),
 });
 
-// Fonction d'inscription : réceptionne les identifiants, vérifie les doublons en base de données,
-// hache le mot de passe pour la sécurité, enregistre le nouveau profil et connecte directement.
-//
-// NOTE TEMPORAIRE : la vérification d'email par lien (voir verifyEmail plus
-// bas) est prête côté code, mais désactivée pour l'instant — Resend, sans
-// domaine vérifié, ne peut envoyer qu'à l'adresse du compte Resend
-// lui-même, ce qui bloquait la création de comptes de test. Dès qu'un nom
-// de domaine est vérifié sur Resend, il suffira de remettre le bloc
-// commenté ci-dessous pour réactiver la vérification obligatoire.
+// Inscription : crée un compte non vérifié et envoie un lien de confirmation.
 exports.signup = async (req, res) => {
   try {
-    // Extraction des informations envoyées par le formulaire d'inscription
     const { email, password } = req.body;
     const username = normalizeUsername(req.body.username);
 
-    // Vérification de la disponibilité de l'adresse email et du nom d'utilisateur
-    // Le nom d'utilisateur est comparé sans tenir compte des majuscules : sans ça,
-    // "Alice" et "alice" pourraient coexister (usurpation d'identité).
     const existingUser = await User.findOne({
       $or: [
         { email: { $in: emailCandidates(email) } },
@@ -67,29 +55,36 @@ exports.signup = async (req, res) => {
       ],
     });
     if (existingUser) {
-      return res
-        .status(400)
-        .json({ message: "Cet email ou nom d'utilisateur est déjà utilisé." });
+      return res.status(400).json({ message: "Cet email ou nom d'utilisateur est déjà utilisé." });
     }
 
-    // Cryptage irréversible du mot de passe brut avant enregistrement
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    // Insertion du nouvel utilisateur dans la base de données, déjà
-    // considéré comme vérifié tant que la vérification par email est
-    // désactivée (voir note ci-dessus)
+    const verificationToken = crypto.randomBytes(32).toString("hex");
     const newUser = await User.create({
       username,
-      email,
-      password: hashedPassword,
-      isVerified: true,
+      email: String(email).trim().toLowerCase(),
+      password: await bcrypt.hash(password, 10),
+      isVerified: false,
+      verificationToken: hashToken(verificationToken),
+      verificationTokenExpires: Date.now() + 24 * 60 * 60 * 1000,
     });
 
-    // Génération instantanée de la session active du nouvel inscrit
-    const token = generateTokenAndSetCookie(newUser._id, newUser.tokenVersion, res);
-
-    // Renvoi des informations publiques du compte créé sans le mot de passe
-    res.status(201).json(authResponse(req, newUser, token));
+    try {
+      await sendVerificationEmail(newUser, verificationToken);
+      return res.status(201).json({
+        verificationRequired: true,
+        verificationEmailSent: true,
+        email: newUser.email,
+        message: "Compte créé. Consulte ta boîte mail pour confirmer ton adresse avant de te connecter.",
+      });
+    } catch (emailError) {
+      logger.error({ err: emailError }, "Échec de l'envoi du premier email de vérification");
+      return res.status(201).json({
+        verificationRequired: true,
+        verificationEmailSent: false,
+        email: newUser.email,
+        message: "Compte créé, mais l'email de confirmation n'a pas pu être envoyé. Vérifie la configuration email puis demande un nouvel envoi depuis la connexion.",
+      });
+    }
   } catch (error) {
     logger.error({ err: error }, "Erreur lors de l'inscription");
     res.status(500).json({ message: "Erreur serveur lors de l'inscription." });
@@ -178,14 +173,14 @@ exports.login = async (req, res) => {
         .json({ message: "Email ou mot de passe incorrect." });
     }
 
-    // Le compte doit être confirmé par email avant de pouvoir se connecter
-    // (désactivé temporairement — voir la note dans signup ci-dessus)
-    // if (!user.isVerified) {
-    //   return res.status(403).json({
-    //     message: "Confirme ton adresse email avant de te connecter (vérifie ta boîte mail).",
-    //     needsVerification: true,
-    //   });
-    // }
+    // Les comptes explicitement non vérifiés ne peuvent pas ouvrir de session.
+    // Les anciens documents sans champ isVerified restent compatibles.
+    if (user.isVerified === false) {
+      return res.status(403).json({
+        message: "Confirme ton adresse email avant de te connecter (vérifie ta boîte mail).",
+        needsVerification: true,
+      });
+    }
 
     // Renouvellement et attribution du cookie de session d'authentification
     const token = generateTokenAndSetCookie(user._id, user.tokenVersion, res);
