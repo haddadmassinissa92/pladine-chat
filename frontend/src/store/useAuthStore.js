@@ -27,15 +27,18 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  // Fonction pour inscrire un nouvel utilisateur (connexion immédiate ;
-  // voir la note dans auth.controller.js sur la vérification d'email
-  // temporairement désactivée)
+  // L'inscription crée un compte en attente de confirmation email.
+  // Aucune session n'est ouverte avant la validation du lien reçu.
   signup: async (data) => {
     try {
       const res = await axiosInstance.post("/auth/signup", data);
-      set({ authUser: res.data });
-      get().connectSocket();
-      return { success: true };
+      return {
+        success: true,
+        verificationRequired: !!res.data.verificationRequired,
+        verificationEmailSent: !!res.data.verificationEmailSent,
+        email: res.data.email,
+        message: res.data.message,
+      };
     } catch (error) {
       return {
         success: false,

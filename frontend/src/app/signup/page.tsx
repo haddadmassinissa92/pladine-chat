@@ -11,10 +11,12 @@ export default function SignupPage() {
   const [form, setForm] = useState({ username: "", email: "", password: "" });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [confirmationMessage, setConfirmationMessage] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setConfirmationMessage("");
     setLoading(true);
 
     const result = await signup(form);
@@ -22,7 +24,9 @@ export default function SignupPage() {
     setLoading(false);
 
     if (result.success) {
-      router.push("/");
+      setConfirmationMessage(result.message || "Compte créé. Consulte ta boîte mail pour confirmer ton adresse.");
+      // L'utilisateur doit confirmer son adresse avant de se connecter.
+      setForm((current) => ({ ...current, password: "" }));
     } else {
       setError(result.message);
     }
@@ -60,11 +64,17 @@ export default function SignupPage() {
           className="border border-zinc-300 rounded-lg px-4 py-3"
         />
 
-        {error && <p className="text-red-600 text-sm">{error}</p>}
+        {error && <p role="alert" className="text-red-600 text-sm">{error}</p>}
+        {confirmationMessage && (
+          <div role="status" className="rounded-lg bg-emerald-50 dark:bg-emerald-950 p-3 text-sm text-emerald-700 dark:text-emerald-300">
+            {confirmationMessage}
+            <a href="/login" className="block mt-2 font-medium underline">Aller à la connexion</a>
+          </div>
+        )}
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || !!confirmationMessage}
           className="bg-accent-600 text-white rounded-lg py-3 font-medium hover:bg-accent-700 transition disabled:opacity-50"
         >
           {loading ? "Création..." : "S'inscrire"}
