@@ -1,45 +1,80 @@
-// email.service.js
-//
-// Service d'envoi d'emails transactionnels via Resend : email de
-// vérification à l'inscription, et email de réinitialisation de mot de
-// passe. Suit le même principe que push.service.js : une fonction dédiée
-// par type de notification, appelée depuis les contrôleurs.
+// Service d'envoi d'emails transactionnels via l'API Brevo.
+// Utilisé pour la vérification d'adresse email et la réinitialisation du mot de passe.
 
-const { Resend } = require("resend");
 const logger = require("./logger");
 
-const resend = process.env.RESEND_API_KEY
-  ? new Resend(process.env.RESEND_API_KEY)
-  : null;
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
+const CLIENT_URL = (process.env.CLIENT_URL || "http://localhost:3000").replace(/\/$/, "");
 
-const getResendClient = () => {
-  if (!resend) {
-    throw new Error("RESEND_API_KEY n'est pas configurée.");
+const getBrevoConfig = () => {
+  const apiKey = process.env.BREVO_API_KEY;
+  const senderEmail = process.env.BREVO_FROM_EMAIL;
+
+  if (!apiKey) {
+    throw new Error("BREVO_API_KEY n'est pas configurée.");
   }
-  return resend;
+  if (!senderEmail) {
+    throw new Error("BREVO_FROM_EMAIL n'est pas configurée.");
+  }
+
+  return {
+    apiKey,
+    sender: {
+      name: process.env.BREVO_FROM_NAME || "PladiChat",
+      email: senderEmail,
+    },
+  };
 };
 
-// Adresse d'expédition : tant qu'aucun domaine personnalisé n'est vérifié
-// sur Resend, "onboarding@resend.dev" est l'adresse de test fournie par
-// défaut par Resend (n'exige pas de configuration DNS, mais Resend peut
-// limiter son usage à grande échelle — largement suffisant pour un projet
-// perso). Remplaçable par une adresse sur un nom de domaine à toi, une fois
-// ce domaine vérifié dans le tableau de bord Resend.
-const FROM_ADDRESS = process.env.RESEND_FROM_EMAIL || "PladiChat <onboarding@resend.dev>";
+async function sendTransactionalEmail({ to, subject, htmlContent }) {
+  const { apiKey, sender } = getBrevoConfig();
 
-// URL du frontend, réutilisée pour construire les liens cliqués depuis
-// l'email (même variable que celle déjà utilisée pour la configuration CORS)
-const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
+  let response;
+  try {
+    response = await fetch(BREVO_API_URL, {
+      method: "POST",
+      headers: {
+        "accept": "application/json",
+        "api-key": apiKey,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        sender,
+        to: [{ email: to }],
+        subject,
+        htmlContent,
+      }),
+    });
+  } catch (error) {
+    logger.error({ err: error }, "Impossible de joindre l'API Brevo");
+    throw new Error("Impossible de contacter le service d'envoi d'emails Brevo.");
+  }
+
+  if (!response.ok) {
+    let details = "";
+    try {
+      const body = await response.json();
+      details = body.message || body.code || "";
+    } catch (_) {
+      // La réponse Brevo n'est pas nécessairement un JSON exploitable.
+    }
+    const error = new Error(`Brevo a refusé l'envoi (${response.status})${details ? ` : ${details}` : "."}`);
+    error.status = response.status;
+    logger.error({ err: error, status: response.status }, "Erreur lors de l'envoi via Brevo");
+    throw error;
+  }
+
+  return response.json();
+}
 
 async function sendVerificationEmail(user, token) {
-  const verifyUrl = `${CLIENT_URL}/verify-email/${token}`;
+  const verifyUrl = `${CLIENT_URL}/verify-email/${encodeURIComponent(token)}`;
 
   try {
-    await getResendClient().emails.send({
-      from: FROM_ADDRESS,
+    return await sendTransactionalEmail({
       to: user.email,
       subject: "Confirme ton adresse email sur PladiChat",
-      html: `
+      htmlContent: `
         <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto;">
           <h2>Bienvenue sur PladiChat, ${user.username} !</h2>
           <p>Confirme ton adresse email pour activer ton compte :</p>
@@ -62,14 +97,13 @@ async function sendVerificationEmail(user, token) {
 }
 
 async function sendPasswordResetEmail(user, token) {
-  const resetUrl = `${CLIENT_URL}/reset-password/${token}`;
+  const resetUrl = `${CLIENT_URL}/reset-password/${encodeURIComponent(token)}`;
 
   try {
-    await getResendClient().emails.send({
-      from: FROM_ADDRESS,
+    return await sendTransactionalEmail({
       to: user.email,
       subject: "Réinitialisation de ton mot de passe PladiChat",
-      html: `
+      htmlContent: `
         <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto;">
           <h2>Réinitialisation du mot de passe</h2>
           <p>Une demande de réinitialisation a été faite pour ce compte. Clique ci-dessous pour choisir un nouveau mot de passe :</p>
