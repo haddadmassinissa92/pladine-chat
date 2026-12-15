@@ -613,6 +613,14 @@ exports.sendMessage = async (req, res) => {
       }
     }
 
+    // Synchronise aussi les autres appareils de l'expéditeur. L'appareil qui
+    // vient d'envoyer le message reçoit déjà la réponse HTTP ; son contrôle
+    // anti-doublon empêchera donc de l'ajouter une deuxième fois.
+    const senderSocketRoom = getReceiverSocketId(senderId.toString());
+    if (senderSocketRoom) {
+      io.to(senderSocketRoom).emit("newMessage", newMessage);
+    }
+
     res.status(201).json(newMessage);
 
     // Si le texte contient un lien, on récupère son aperçu en arrière-plan,
@@ -745,6 +753,12 @@ exports.deleteConversation = async (req, res) => {
       const socketId = getReceiverSocketId(id);
       if (socketId) {
         io.to(socketId).emit("conversationCleared", { senderId: myId.toString() });
+      }
+      // Synchronise également les autres appareils de la personne qui vide
+      // la conversation (le payload identifie le contact ouvert côté client).
+      const mySocketRoom = getReceiverSocketId(myId.toString());
+      if (mySocketRoom) {
+        io.to(mySocketRoom).emit("conversationCleared", { senderId: id });
       }
     }
 
