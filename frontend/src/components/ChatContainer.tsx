@@ -152,6 +152,10 @@ export default function ChatContainer() {
   const { startCall, callStatus } = useCallStore();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const socketConnectionRef = useRef<{ socket: typeof socket; hasConnected: boolean }>({
+    socket: null,
+    hasConnected: false,
+  });
   const touchStartX = useRef(0);
   const touchEndX = useRef(0);
 
@@ -795,15 +799,50 @@ export default function ChatContainer() {
   // S'abonne aux événements socket liés aux messages (nouveau, lu, supprimé, modifié)
   // et se désabonne proprement quand ce n'est plus nécessaire
   useEffect(() => {
-    subscribeToMessages();
-    return () => unsubscribeFromMessages();
+    subscribeToMessages(socket);
+    return () => unsubscribeFromMessages(socket);
   }, [
-    selectedUser,
-    selectedGroup,
+    selectedUser?._id,
+    selectedGroup?._id,
     socket,
     subscribeToMessages,
     unsubscribeFromMessages,
   ]);
+
+  // Après une reconnexion réseau, recharge la conversation active depuis la
+  // base : les événements émis pendant la coupure ne peuvent pas être rejoués
+  // par Socket.IO et doivent donc être récupérés par HTTP.
+  useEffect(() => {
+    if (!socket) return;
+
+    if (socketConnectionRef.current.socket !== socket) {
+      socketConnectionRef.current = {
+        socket,
+        hasConnected: socket.connected,
+      };
+    }
+
+    const handleSocketReconnect = () => {
+      // La première connexion est déjà couverte par le chargement normal
+      // déclenché au changement de conversation. On ne recharge qu'après
+      // une véritable reconnexion.
+      if (!socketConnectionRef.current.hasConnected) {
+        socketConnectionRef.current.hasConnected = true;
+        return;
+      }
+
+      if (selectedUser) {
+        getMessages(selectedUser._id, false);
+        markAsRead(selectedUser._id, false);
+      } else if (selectedGroup) {
+        getMessages(selectedGroup._id, true);
+        markAsRead(selectedGroup._id, true);
+      }
+    };
+
+    socket.on("connect", handleSocketReconnect);
+    return () => socket.off("connect", handleSocketReconnect);
+  }, [socket, selectedUser?._id, selectedGroup?._id, getMessages, markAsRead]);
 
   // Calcule si l'utilisateur regarde le bas de la conversation ou a remonté dans
   // l'historique ; efface le compteur de nouveaux messages si on revient en bas ;

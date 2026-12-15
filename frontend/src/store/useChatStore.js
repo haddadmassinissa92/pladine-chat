@@ -5,6 +5,12 @@ import { create } from "zustand";
 import { axiosInstance } from "@/lib/axios";
 import { useAuthStore } from "@/store/useAuthStore";
 
+// Identifiants de requête pour empêcher une ancienne réponse de remplacer
+// les messages de la conversation actuellement ouverte.
+let messagesRequestId = 0;
+let activeMessagesConversationKey = null;
+const messageSocketListeners = new WeakMap();
+
 // Compteur de requêtes pour la recherche globale : permet d'ignorer une
 // réponse arrivée en retard (ex: on clique vite Photos puis Audios, et la
 // réponse de "Photos" revient après celle d'"Audios") plutôt que de
@@ -91,45 +97,66 @@ export const useChatStore = create((set, get) => ({
   // Fonction pour récupérer la première page de messages (les plus récents)
   // d'une conversation avec un utilisateur ou un groupe spécifique
   getMessages: async (id, isGroup = false) => {
-    set({ isMessagesLoading: true });
+    const requestId = ++messagesRequestId;
+    activeMessagesConversationKey = `${isGroup ? "group" : "user"}:${id}`;
+    set({ isMessagesLoading: true, isLoadingMoreMessages: false });
     try {
       const res = await axiosInstance.get(`/messages/${id}?isGroup=${isGroup}`);
+      // Une réponse lente d'une ancienne conversation ne doit jamais écraser
+      // les messages de celle que l'utilisateur vient d'ouvrir.
+      if (requestId !== messagesRequestId) return;
       set({
         messages: res.data.messages,
         hasMoreMessages: res.data.hasMore,
         isViewingAroundDate: false,
       });
     } catch (error) {
-      console.error(error);
+      if (requestId === messagesRequestId) console.error(error);
     } finally {
-      set({ isMessagesLoading: false });
+      if (requestId === messagesRequestId) set({ isMessagesLoading: false });
     }
   },
 
   // Fonction pour charger une page supplémentaire de messages plus anciens
   // (appelée quand l'utilisateur remonte tout en haut de la conversation)
   loadMoreMessages: async (id, isGroup = false) => {
+    const conversationKey = `${isGroup ? "group" : "user"}:${id}`;
     const { messages, hasMoreMessages, isLoadingMoreMessages } = get();
 
-    // On ne charge pas s'il n'y a plus rien à charger, ou si un chargement est déjà en cours
-    if (!hasMoreMessages || isLoadingMoreMessages || messages.length === 0) return;
+    if (
+      activeMessagesConversationKey !== conversationKey ||
+      !hasMoreMessages ||
+      isLoadingMoreMessages ||
+      messages.length === 0
+    ) return;
 
+    const requestId = messagesRequestId;
     set({ isLoadingMoreMessages: true });
     try {
-      // On demande les messages antérieurs au plus ancien message actuellement affiché
       const oldestMessage = messages[0];
       const res = await axiosInstance.get(
         `/messages/${id}?isGroup=${isGroup}&before=${oldestMessage.createdAt}`,
       );
+      if (
+        requestId !== messagesRequestId ||
+        activeMessagesConversationKey !== conversationKey
+      ) return;
+
+      // Utilise l'état courant (et non le tableau capturé avant l'appel) pour
+      // conserver les messages temps réel reçus pendant le chargement.
+      const currentMessages = get().messages;
+      const knownIds = new Set(currentMessages.map((message) => message._id));
+      const olderMessages = res.data.messages.filter(
+        (message) => !knownIds.has(message._id),
+      );
       set({
-        // Les messages plus anciens viennent se placer AVANT les messages déjà présents
-        messages: [...res.data.messages, ...messages],
+        messages: [...olderMessages, ...currentMessages],
         hasMoreMessages: res.data.hasMore,
       });
     } catch (error) {
-      console.error(error);
+      if (requestId === messagesRequestId) console.error(error);
     } finally {
-      set({ isLoadingMoreMessages: false });
+      if (requestId === messagesRequestId) set({ isLoadingMoreMessages: false });
     }
   },
 
@@ -140,11 +167,14 @@ export const useChatStore = create((set, get) => ({
   // afficher un bandeau "revenir aux messages récents" côté interface).
   isViewingAroundDate: false,
   jumpToDate: async (id, isGroup, dateString) => {
-    set({ isMessagesLoading: true });
+    const requestId = ++messagesRequestId;
+    activeMessagesConversationKey = `${isGroup ? "group" : "user"}:${id}`;
+    set({ isMessagesLoading: true, isLoadingMoreMessages: false });
     try {
       const res = await axiosInstance.get(
         `/messages/around-date/${id}?isGroup=${isGroup}&date=${dateString}`,
       );
+      if (requestId !== messagesRequestId) return { success: false };
       set({
         messages: res.data.messages,
         hasMoreMessages: res.data.hasMoreBefore,
@@ -153,14 +183,14 @@ export const useChatStore = create((set, get) => ({
       // Le message à mettre en évidence est celui juste à partir de la date
       // demandée (targetIndex), pas forcément le tout premier de la
       // fenêtre chargée (qui peut être bien plus ancien que la date visée
-      // s'il n'y avait pas de message exactement ce jour-là)
+      // s'il n'y avait pas de message exactement ce jour-là).
       const targetMessage = res.data.messages[res.data.targetIndex] || res.data.messages[res.data.messages.length - 1];
       return { success: true, targetMessageId: targetMessage?._id };
     } catch (error) {
-      console.error(error);
+      if (requestId === messagesRequestId) console.error(error);
       return { success: false };
     } finally {
-      set({ isMessagesLoading: false });
+      if (requestId === messagesRequestId) set({ isMessagesLoading: false });
     }
   },
 
@@ -387,12 +417,15 @@ export const useChatStore = create((set, get) => ({
 
       // Si la cible est la conversation actuellement ouverte, on affiche le
       // message transféré tout de suite, sans attendre un rechargement
-      const { selectedUser, selectedGroup, messages } = get();
+      const current = get();
       const isCurrentConversation = target.groupId
-        ? selectedGroup?._id === target.groupId
-        : selectedUser?._id === target.userId;
-      if (isCurrentConversation) {
-        set({ messages: [...messages, res.data] });
+        ? current.selectedGroup?._id === target.groupId
+        : current.selectedUser?._id === target.userId;
+      const alreadyPresent = current.messages.some(
+        (message) => message._id === res.data._id,
+      );
+      if (isCurrentConversation && !alreadyPresent) {
+        set({ messages: [...current.messages, res.data] });
       }
 
       return { success: true };
@@ -576,134 +609,124 @@ export const useChatStore = create((set, get) => ({
     });
   },
 
-  // connecter a un message socket pour recevoir les messages en temps réel
-  subscribeToMessages: () => {
-    const { selectedUser, selectedGroup } = get();
-    if (!selectedUser && !selectedGroup) return;
-
-    const socket = useAuthStore.getState().socket;
+  // Abonne les événements de message pour la socket et la conversation
+  // données. Chaque écouteur est conservé afin de retirer uniquement celui-ci,
+  // sans supprimer les abonnements d'autres fonctionnalités.
+  subscribeToMessages: (socketOverride) => {
+    const socket = socketOverride || useAuthStore.getState().socket;
     if (!socket) return;
 
-    socket.on("newMessage", (newMessage) => {
-      const isRelevant = selectedGroup
-        ? newMessage.group === selectedGroup._id
-        : newMessage.sender === selectedUser._id;
+    const previousHandlers = messageSocketListeners.get(socket);
+    if (previousHandlers) {
+      Object.entries(previousHandlers).forEach(([event, handler]) => {
+        socket.off(event, handler);
+      });
+    }
 
-      if (!isRelevant) return;
+    const handlers = {
+      newMessage: (newMessage) => {
+        const { selectedUser, selectedGroup } = get();
+        if (!selectedUser && !selectedGroup) return;
 
-      // Garde-fou : évite un doublon si ce message est déjà présent (peut arriver
-      // quand un message en attente d'approbation est révélé après acceptation,
-      // puisqu'on l'avait déjà ajouté localement à l'envoi)
-      const alreadyPresent = get().messages.some(
-        (m) => m._id === newMessage._id,
-      );
-      if (alreadyPresent) return;
+        const isRelevant = selectedGroup
+          ? String(newMessage.group?._id || newMessage.group) === selectedGroup._id
+          : String(newMessage.sender) === selectedUser._id ||
+            String(newMessage.receiver) === selectedUser._id;
+        if (!isRelevant) return;
 
-      set({ messages: [...get().messages, newMessage] });
+        const alreadyPresent = get().messages.some(
+          (message) => message._id === newMessage._id,
+        );
+        if (alreadyPresent) return;
 
-      if (selectedUser) {
-        get().markAsRead(selectedUser._id);
-      }
+        set({ messages: [...get().messages, newMessage] });
 
-      if (
-        document.hidden &&
-        "Notification" in window &&
-        Notification.permission === "granted" &&
-        !(useAuthStore.getState().authUser?.mutedConversations || []).includes(
-          selectedGroup ? selectedGroup._id : selectedUser._id,
-        )
-      ) {
-        const name = selectedGroup
-          ? selectedGroup.name
-          : selectedUser?.username;
-        new Notification(`Nouveau message de ${name}`, {
-          body: newMessage.text || "📎 Pièce jointe",
-          icon: "/icon.png",
-        });
-      }
-    });
+        // On ne marque comme lu que lorsqu'un message vient du contact,
+        // pas lorsqu'un autre appareil du compte reçoit son propre message.
+        if (
+          selectedUser &&
+          String(newMessage.sender) === selectedUser._id
+        ) {
+          get().markAsRead(selectedUser._id, false);
+        }
+      },
+      conversationCleared: ({ senderId, groupId }) => {
+        const { selectedUser, selectedGroup } = get();
+        const isRelevantClear = selectedGroup
+          ? groupId === selectedGroup._id
+          : senderId === selectedUser?._id;
+        if (isRelevantClear) set({ messages: [] });
+      },
+      messagesRead: ({ readBy, groupId }) => {
+        const { selectedUser, selectedGroup } = get();
+        const myId = useAuthStore.getState().authUser?._id;
+        const now = new Date().toISOString();
 
-    // Quelqu'un (nous depuis un autre appareil, ou l'autre participant) a
-    // vidé cette conversation : on efface aussi l'affichage local si elle
-    // est actuellement ouverte
-    socket.on("conversationCleared", ({ senderId, groupId }) => {
-      const isRelevantClear = selectedGroup
-        ? groupId === selectedGroup._id
-        : senderId === selectedUser?._id;
-      if (isRelevantClear) {
-        set({ messages: [] });
-      }
-    });
-
-    socket.on("messagesRead", ({ readBy, groupId }) => {
-      const myId = useAuthStore.getState().authUser?._id;
-      const now = new Date().toISOString();
-
-      if (selectedGroup && groupId === selectedGroup._id) {
+        if (selectedGroup && groupId === selectedGroup._id) {
+          set({
+            messages: get().messages.map((msg) =>
+              msg.sender === myId
+                ? {
+                    ...msg,
+                    status: "read",
+                    readAt: now,
+                    readBy: (msg.readBy || []).includes(readBy)
+                      ? msg.readBy
+                      : [...(msg.readBy || []), readBy],
+                  }
+                : msg,
+            ),
+          });
+        } else if (selectedUser && readBy === selectedUser._id) {
+          set({
+            messages: get().messages.map((msg) =>
+              msg.receiver === readBy ? { ...msg, status: "read", readAt: now } : msg,
+            ),
+          });
+        }
+      },
+      messageDeleted: ({ messageId }) => {
+        set({ messages: get().messages.filter((message) => message._id !== messageId) });
+      },
+      messageEdited: (updatedMessage) => {
         set({
-          messages: get().messages.map((msg) =>
-            msg.sender === myId
-              ? {
-                  ...msg,
-                  status: "read",
-                  readAt: now,
-                  readBy: (msg.readBy || []).includes(readBy)
-                    ? msg.readBy
-                    : [...(msg.readBy || []), readBy],
-                }
-              : msg,
+          messages: get().messages.map((message) =>
+            message._id === updatedMessage._id ? updatedMessage : message,
           ),
         });
-      } else if (selectedUser && readBy === selectedUser._id) {
+      },
+      messageReaction: ({ messageId, reactions }) => {
         set({
-          messages: get().messages.map((msg) =>
-            msg.receiver === readBy
-              ? { ...msg, status: "read", readAt: now }
-              : msg,
+          messages: get().messages.map((message) =>
+            message._id === messageId ? { ...message, reactions } : message,
           ),
         });
-      }
-    });
+      },
+      messagePinned: (updatedMessage) => {
+        set({
+          messages: get().messages.map((message) =>
+            message._id === updatedMessage._id ? updatedMessage : message,
+          ),
+        });
+      },
+    };
 
-    socket.on("messageDeleted", ({ messageId }) => {
-      set({ messages: get().messages.filter((m) => m._id !== messageId) });
+    Object.entries(handlers).forEach(([event, handler]) => {
+      socket.on(event, handler);
     });
-
-    socket.on("messageEdited", (updatedMessage) => {
-      set({
-        messages: get().messages.map((m) =>
-          m._id === updatedMessage._id ? updatedMessage : m,
-        ),
-      });
-    });
-
-    socket.on("messageReaction", ({ messageId, reactions }) => {
-      set({
-        messages: get().messages.map((m) =>
-          m._id === messageId ? { ...m, reactions } : m,
-        ),
-      });
-    });
-
-    socket.on("messagePinned", (updatedMessage) => {
-      set({
-        messages: get().messages.map((message) =>
-          message._id === updatedMessage._id ? updatedMessage : message,
-        ),
-      });
-    });
+    messageSocketListeners.set(socket, handlers);
   },
 
-  // déconnecter du message socket pour arrêter de recevoir les messages en temps réel
-  unsubscribeFromMessages: () => {
-    const socket = useAuthStore.getState().socket;
-    socket?.off("newMessage");
-    socket?.off("conversationCleared");
-    socket?.off("messagesRead");
-    socket?.off("messageDeleted");
-    socket?.off("messageEdited");
-    socket?.off("messageReaction");
-    socket?.off("messagePinned");
+  // Retire uniquement les écouteurs installés par subscribeToMessages.
+  unsubscribeFromMessages: (socketOverride) => {
+    const socket = socketOverride || useAuthStore.getState().socket;
+    if (!socket) return;
+    const handlers = messageSocketListeners.get(socket);
+    if (!handlers) return;
+    Object.entries(handlers).forEach(([event, handler]) => {
+      socket.off(event, handler);
+    });
+    messageSocketListeners.delete(socket);
   },
 
   // boolean pour indiquer si l'utilisateur sélectionné est en train d'écrire un message

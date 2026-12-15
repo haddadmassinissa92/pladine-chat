@@ -14,6 +14,7 @@ export const useAuthStore = create((set, get) => ({
   authUser: null,
   socket: null,
   onlinePollInterval: null,
+  socketVisibilityHandler: null,
   isCheckingAuth: true,
 
   // Fonction pour vérifier l'authentification de l'utilisateur
@@ -146,16 +147,23 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  // Fonction pour connecter le socket de l'utilisateur
+  // Fonction pour connecter le socket de l'utilisateur. Une seule instance
+  // est conservée : Socket.IO gère lui-même les reconnexions et redemande un
+  // jeton frais via auth() à chaque nouvelle négociation.
   connectSocket: () => {
     const { authUser, socket } = get();
-    if (!authUser || socket?.connected) return;
+    if (!authUser || typeof window === "undefined") return;
 
-    // Le serveur exige un jeton : avant, il croyait n'importe quel "userId" envoyé
-    // par le navigateur, donc n'importe qui pouvait se faire passer pour un autre.
-    // Le jeton ne vaut que 2 minutes ; cette fonction en redemande un à chaque
-    // connexion et reconnexion (le cookie de session, lui, reste caché au JavaScript).
+    if (socket) {
+      // Ne crée jamais une deuxième instance pour remplacer une socket
+      // momentanément déconnectée. Si elle n'est pas déjà en reconnexion,
+      // on relance simplement cette même instance.
+      if (!socket.connected && !socket.active) socket.connect();
+      return;
+    }
+
     const newSocket = io(SOCKET_URL, {
+      autoConnect: false,
       auth: (callback) => {
         axiosInstance
           .get("/auth/socket-token")
@@ -164,52 +172,68 @@ export const useAuthStore = create((set, get) => ({
       },
     });
 
-    // Socket.IO ne retente pas tout seul après un refus d'authentification :
-    // on réessaie après quelques secondes, sauf si la session est invalide
+    set({ socket: newSocket });
+
     newSocket.on("connect_error", (error) => {
-      if (error?.message === "AUTH_INVALID") return;
-      setTimeout(() => {
-        if (get().socket === newSocket && !newSocket.connected) newSocket.connect();
-      }, 5000);
+      // Une session invalide ne pourra pas être réparée par une reconnexion.
+      // Les erreurs réseau temporaires restent gérées par Socket.IO.
+      if (error?.message === "AUTH_INVALID" && get().socket === newSocket) {
+        get().disconnectSocket();
+      }
     });
 
-    newSocket.connect();
-    set({ socket: newSocket });
+    const refreshOnlineUsers = async () => {
+      if (get().socket !== newSocket || !newSocket.connected) return;
+      try {
+        const res = await axiosInstance.get("/users/online");
+        if (get().socket === newSocket) set({ onlineUsers: res.data });
+      } catch {
+        // La présence sera actualisée à la prochaine diffusion ou vérification.
+      }
+    };
+
+    newSocket.on("getOnlineUsers", (userIds) => {
+      if (get().socket === newSocket) set({ onlineUsers: userIds });
+    });
+    newSocket.on("connect", refreshOnlineUsers);
 
     get().requestNotificationPermission();
 
-    newSocket.on("getOnlineUsers", (userIds) => {
-      set({ onlineUsers: userIds });
-    });
-
-    // Filet de sécurité : revérifie qui est en ligne toutes les 10s
-    const interval = setInterval(async () => {
-      try {
-        const res = await axiosInstance.get("/users/online");
-        set({ onlineUsers: res.data });
-      } catch {
-        // ignore les erreurs de sondage silencieusement
-      }
-    }, 10000);
+    const interval = setInterval(refreshOnlineUsers, 10000);
     set({ onlinePollInterval: interval });
 
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") {
-        const { socket } = get();
-        if (!socket || !socket.connected) {
-          get().disconnectSocket();
-          get().connectSocket();
-        }
+    // Un seul écouteur de visibilité pour toute la durée de la session.
+    const visibilityHandler = () => {
+      if (document.visibilityState !== "visible") return;
+      const currentSocket = get().socket;
+      if (currentSocket && !currentSocket.connected && !currentSocket.active) {
+        currentSocket.connect();
       }
-    });
+    };
+    document.addEventListener("visibilitychange", visibilityHandler);
+    set({ socketVisibilityHandler: visibilityHandler });
+
+    newSocket.connect();
   },
 
-  // Fonction pour déconnecter le socket de l'utilisateur
+  // Arrête proprement tous les éléments associés à la connexion : socket,
+  // sondage de présence et écouteur de visibilité.
   disconnectSocket: () => {
-    if (get().socket?.connected) get().socket.disconnect();
-    const interval = get().onlinePollInterval;
-    if (interval) clearInterval(interval);
-    set({ onlinePollInterval: null });
+    const { socket, onlinePollInterval, socketVisibilityHandler } = get();
+    if (onlinePollInterval) clearInterval(onlinePollInterval);
+    if (socketVisibilityHandler && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", socketVisibilityHandler);
+    }
+    if (socket) {
+      socket.removeAllListeners();
+      socket.disconnect();
+    }
+    set({
+      socket: null,
+      onlinePollInterval: null,
+      socketVisibilityHandler: null,
+      onlineUsers: [],
+    });
   },
 
   // Fonction pour mettre à jour la photo de profil
