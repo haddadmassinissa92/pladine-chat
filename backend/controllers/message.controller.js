@@ -358,23 +358,47 @@ const isReplyInSameConversation = async (replyToId, { groupId, senderId, receive
   return !quoted.group && ((s === a && r === b) || (s === b && r === a));
 };
 
-// Vérifie qu'un média transféré provient bien d'un message que l'expéditeur
-// est actuellement autorisé à consulter. Une simple URL Cloudinary connue ne suffit pas.
-const findAuthorizedForward = async (url, field, userId) => {
-  if (typeof url !== "string" || !process.env.CLOUDINARY_CLOUD_NAME ||
-      !url.startsWith(`https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`)) return null;
+// Vérifie qu'un média transféré est une URL Cloudinary réellement enregistrée
+// dans un message, puis que l'expéditeur peut toujours consulter ce message.
+// La configuration CLOUDINARY_CLOUD_NAME n'est volontairement pas utilisée ici :
+// une ancienne image peut provenir d'un cloud précédent. L'URL doit dans tous les
+// cas être Cloudinary, exister exactement en base et être liée à une conversation
+// que l'utilisateur est encore autorisé à consulter.
+const isCloudinaryMediaUrl = (value) => {
+  if (typeof value !== "string") return false;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:" || parsed.hostname !== "res.cloudinary.com" || parsed.username || parsed.password) {
+      return false;
+    }
 
+    const pathParts = parsed.pathname.split("/").filter(Boolean);
+    return pathParts.length >= 3 && Boolean(pathParts[0]);
+  } catch {
+    return false;
+  }
+};
+
+const findAuthorizedForward = async (url, field, userId) => {
+  if (!isCloudinaryMediaUrl(url)) return null;
+
+  // La recherche exacte garantit qu'on ne peut pas substituer une URL arbitraire
+  // ou une autre ressource Cloudinary à un média déjà partagé dans PladiChat.
   const source = await Message.findOne({ [field]: url }).select("sender receiver group pendingApproval");
   if (!source) return null;
+
   if (source.group) {
     const group = await Group.findById(source.group).select("members blockedMembers");
     const member = group?.members.some((id) => id.toString() === userId.toString());
     const blocked = group?.blockedMembers?.some((id) => id.toString() === userId.toString());
     if (!member || blocked || source.pendingApproval) return null;
   } else {
-    const participant = [source.sender, source.receiver].some((id) => id && id.toString() === userId.toString());
+    const participant = [source.sender, source.receiver].some(
+      (id) => id && id.toString() === userId.toString(),
+    );
     if (!participant) return null;
   }
+
   return source[field];
 };
 
