@@ -157,6 +157,7 @@ router.post(
   protect,
   sendMessageLimiter,
   upload.single('image'),
+  upload.validate,
   sendMessageValidation,
   validate,
   sendMessage,

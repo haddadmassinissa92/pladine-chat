@@ -358,14 +358,29 @@ const isReplyInSameConversation = async (replyToId, { groupId, senderId, receive
   return !quoted.group && ((s === a && r === b) || (s === b && r === a));
 };
 
-// L'URL d'une image à transférer doit venir de NOTRE compte Cloudinary
-const isOwnCloudinaryUrl = (value) =>
-  typeof value === "string" &&
-  Boolean(process.env.CLOUDINARY_CLOUD_NAME) &&
-  value.startsWith(`https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`);
+// Vérifie qu'un média transféré provient bien d'un message que l'expéditeur
+// est actuellement autorisé à consulter. Une simple URL Cloudinary connue ne suffit pas.
+const findAuthorizedForward = async (url, field, userId) => {
+  if (typeof url !== "string" || !process.env.CLOUDINARY_CLOUD_NAME ||
+      !url.startsWith(`https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`)) return null;
+
+  const source = await Message.findOne({ [field]: url }).select("sender receiver group pendingApproval");
+  if (!source) return null;
+  if (source.group) {
+    const group = await Group.findById(source.group).select("members blockedMembers");
+    const member = group?.members.some((id) => id.toString() === userId.toString());
+    const blocked = group?.blockedMembers?.some((id) => id.toString() === userId.toString());
+    if (!member || blocked || source.pendingApproval) return null;
+  } else {
+    const participant = [source.sender, source.receiver].some((id) => id && id.toString() === userId.toString());
+    if (!participant) return null;
+  }
+  return source[field];
+};
 
 // Envoie un nouveau message
 exports.sendMessage = async (req, res) => {
+  let uploadedMedia = null;
   try {
     const { text, replyTo, groupId, forwardedImage, forwardedAudio } = req.body;
     const { id: receiverId } = req.params;
@@ -476,10 +491,13 @@ exports.sendMessage = async (req, res) => {
         const uploadResponse = await cloudinary.uploader.upload(base64File, {
           folder: "chat-app",
           resource_type: "video",
+          timeout: 60000,
         });
+        uploadedMedia = { publicId: uploadResponse.public_id, resourceType: "video" };
         audioUrl = uploadResponse.secure_url;
       } else {
         const uploadResponse = await uploadWithRetry(base64File);
+        uploadedMedia = { publicId: uploadResponse.public_id, resourceType: "image" };
         imageUrl = uploadResponse.secure_url;
       }
     } else {
@@ -487,11 +505,13 @@ exports.sendMessage = async (req, res) => {
       // sur Cloudinary, pas besoin de re-télécharger le fichier, on réutilise
       // directement son URL (limité aux URLs de notre propre compte
       // Cloudinary, pour ne pas transformer ce champ en lien arbitraire)
-      if (isOwnCloudinaryUrl(forwardedImage)) {
-        imageUrl = forwardedImage;
+      if (forwardedImage) {
+        imageUrl = await findAuthorizedForward(forwardedImage, "image", senderId);
+        if (!imageUrl) return res.status(403).json({ message: "Tu n'es pas autorisé à transférer cette image." });
       }
-      if (isOwnCloudinaryUrl(forwardedAudio)) {
-        audioUrl = forwardedAudio;
+      if (forwardedAudio) {
+        audioUrl = await findAuthorizedForward(forwardedAudio, "audio", senderId);
+        if (!audioUrl) return res.status(403).json({ message: "Tu n'es pas autorisé à transférer cet audio." });
       }
     }
 
@@ -625,6 +645,7 @@ exports.sendMessage = async (req, res) => {
       io.to(senderSocketRoom).emit("newMessage", newMessage);
     }
 
+    uploadedMedia = null; // Le média est maintenant référencé par un message enregistré.
     res.status(201).json(newMessage);
 
     // Si le texte contient un lien, on récupère son aperçu en arrière-plan,
@@ -634,6 +655,13 @@ exports.sendMessage = async (req, res) => {
       fetchAndAttachLinkPreview(newMessage, detectedUrl);
     }
   } catch (error) {
+    if (uploadedMedia?.publicId) {
+      try {
+        await cloudinary.uploader.destroy(uploadedMedia.publicId, { resource_type: uploadedMedia.resourceType });
+      } catch (cleanupError) {
+        logger.warn({ err: cleanupError }, "Nettoyage du média non enregistré impossible");
+      }
+    }
     logger.error({ err: error }, "Erreur lors de l'envoi d'un message");
     res.status(500).json({ message: "Erreur serveur." });
   }

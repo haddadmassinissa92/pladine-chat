@@ -172,7 +172,7 @@ router.get('/online', protect, async (req, res) => {
     res.status(500).json({ message: 'Erreur serveur.' });
   }
 });
-router.put('/profile', protect, upload.single('avatar'), updateProfile);
+router.put('/profile', protect, upload.avatar.single('avatar'), upload.avatar.validate, updateProfile);
 router.put(
   '/change-password',
   protect,

@@ -120,7 +120,7 @@ app.use((err, req, res, next) => {
   if (err && err.name === 'MulterError') {
     const tooLarge = err.code === 'LIMIT_FILE_SIZE';
     return res.status(tooLarge ? 413 : 400).json({
-      message: tooLarge ? 'Fichier trop volumineux (8 Mo maximum).' : 'Envoi de fichier invalide.',
+      message: tooLarge ? (req.originalUrl.includes('/users/profile') ? 'Avatar trop volumineux (5 Mo maximum).' : 'Fichier trop volumineux (12 Mo maximum).') : 'Envoi de fichier invalide.',
     });
   }
   if (err && err.expose && err.status && err.status < 500) {

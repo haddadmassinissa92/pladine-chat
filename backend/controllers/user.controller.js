@@ -24,6 +24,27 @@ const { normalizeUsername, exactUsernamePattern } = require("../utils/username")
 // défilement vers le bas de la liste)
 const CONTACTS_PER_PAGE = 20;
 
+// Extrait le public_id d'une URL Cloudinary, y compris lorsque l'URL contient
+// des segments de transformation (c_limit, q_auto, f_auto, etc.).
+const extractAvatarPublicId = (rawUrl) => {
+  if (typeof rawUrl !== "string") return null;
+  try {
+    const pathname = new URL(rawUrl).pathname;
+    const uploadIndex = pathname.indexOf("/upload/");
+    if (uploadIndex < 0) return null;
+    const segments = pathname.slice(uploadIndex + 8).split("/").filter(Boolean);
+    const versionIndex = segments.findIndex((segment) => /^v\d+$/.test(segment));
+    if (versionIndex < 0) return null;
+    const publicIdSegments = segments.slice(versionIndex + 1);
+    if (!publicIdSegments.length) return null;
+    publicIdSegments[publicIdSegments.length - 1] = publicIdSegments.at(-1).replace(/\.[a-zA-Z0-9]+$/, "");
+    const publicId = publicIdSegments.join("/");
+    return publicId.startsWith("chat-app/avatars/") ? publicId : null;
+  } catch {
+    return null;
+  }
+};
+
 // Échappe les caractères spéciaux d'une chaîne pour l'utiliser sans risque
 // dans une expression régulière
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -474,40 +495,64 @@ exports.removeContact = async (req, res) => {
 // Fonction de mise à jour d'avatar : valide le téléversement du fichier multimédia, l'envoie vers l'espace cloud dédié,
 // puis applique le nouveau lien sécurisé directement sur la fiche de l'utilisateur connecté
 exports.updateProfile = async (req, res) => {
+  let uploadedPublicId = null;
   try {
-    // Bloc de sécurité : interruption immédiate du processus si aucun flux de fichier n'est joint à la requête
     if (!req.file) {
       return res.status(400).json({ message: "Aucune image fournie." });
     }
 
-    // Un avatar est forcément une image (le middleware d'envoi accepte aussi l'audio)
     const fileType = cleanMimeType(req.file.mimetype);
     if (!fileType.startsWith("image/")) {
       return res.status(400).json({ message: "Le fichier doit être une image." });
     }
 
-    // Encodage du tampon binaire en chaîne textuelle normalisée Base64 préfixée par son type MIME
     const base64File = `data:${fileType};base64,${req.file.buffer.toString("base64")}`;
-
-    // Téléversement du fichier d'illustration vers le sous-dossier spécifié de l'infrastructure Cloudinary
     const uploadResponse = await cloudinary.uploader.upload(base64File, {
       folder: "chat-app/avatars",
+      resource_type: "image",
+      transformation: [
+        { width: 512, height: 512, crop: "limit" },
+        { quality: "auto", fetch_format: "auto" },
+      ],
+      timeout: 60000,
     });
+    uploadedPublicId = uploadResponse.public_id;
 
-    // Modification atomique de la fiche utilisateur avec retour immédiat de l'enregistrement révisé
+    const previousUser = await User.findById(req.user._id).select("avatar");
     const updatedUser = await User.findByIdAndUpdate(
       req.user._id,
       { avatar: uploadResponse.secure_url },
-      { new: true },
+      { new: true, runValidators: true },
     ).select("-password");
 
-    // Restitution du document de profil mis à jour au format de réponse standardisé
-    res.status(200).json(updatedUser);
+    if (!updatedUser) {
+      await cloudinary.uploader.destroy(uploadedPublicId, { resource_type: "image" });
+      uploadedPublicId = null;
+      return res.status(404).json({ message: "Utilisateur introuvable." });
+    }
+
+    // L'ancien avatar n'est supprimé qu'après confirmation de la mise à jour MongoDB.
+    const previousPublicId = extractAvatarPublicId(previousUser?.avatar);
+    if (previousPublicId) {
+      try {
+        await cloudinary.uploader.destroy(previousPublicId, { resource_type: "image" });
+      } catch (cleanupError) {
+        logger.warn({ err: cleanupError }, "Ancien avatar non supprimé de Cloudinary");
+      }
+    }
+
+    uploadedPublicId = null;
+    return res.status(200).json(updatedUser);
   } catch (error) {
+    if (uploadedPublicId) {
+      try {
+        await cloudinary.uploader.destroy(uploadedPublicId, { resource_type: "image" });
+      } catch (cleanupError) {
+        logger.warn({ err: cleanupError }, "Nettoyage de l'avatar temporaire impossible");
+      }
+    }
     logger.error({ err: error }, "Erreur lors de la mise à jour du profil");
-    res
-      .status(500)
-      .json({ message: "Erreur lors de la mise à jour du profil." });
+    return res.status(500).json({ message: "Erreur lors de la mise à jour du profil." });
   }
 };
 
@@ -613,8 +658,8 @@ const eraseUserData = async (user) => {
 
   // Avatar sur Cloudinary (au mieux : un échec ne doit pas bloquer la suppression)
   try {
-    const match = user.avatar?.match(/\/upload\/(?:v\d+\/)?(chat-app\/avatars\/[^./]+)/);
-    if (match) await cloudinary.uploader.destroy(match[1]);
+    const avatarPublicId = extractAvatarPublicId(user.avatar);
+    if (avatarPublicId) await cloudinary.uploader.destroy(avatarPublicId, { resource_type: "image" });
   } catch (error) {
     logger.warn({ err: error }, "Avatar non supprimé de Cloudinary");
   }
