@@ -856,6 +856,17 @@ export default function Sidebar() {
     const input = e.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
+    const allowedAvatarTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
+    if (!allowedAvatarTypes.has(file.type.toLowerCase())) {
+      setAvatarUploadError("Format d'image non pris en charge.");
+      input.value = "";
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAvatarUploadError("La photo de profil ne doit pas dépasser 5 Mo.");
+      input.value = "";
+      return;
+    }
     setUploading(true);
     setAvatarUploadError("");
     try {
@@ -1441,7 +1452,7 @@ export default function Sidebar() {
                 <span className="sr-only">Choisir une photo de profil</span>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
                   aria-label="Choisir une photo de profil"
                   disabled={uploading}
                   onChange={handleAvatarChange}
@@ -1719,7 +1730,7 @@ export default function Sidebar() {
             <input
               ref={globalWallpaperFileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
               className="hidden"
               onChange={handleGlobalWallpaperImageSelect}
             />

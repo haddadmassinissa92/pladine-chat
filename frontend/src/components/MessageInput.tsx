@@ -187,6 +187,18 @@ export default function MessageInput() {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
+    if (!allowedImageTypes.has(file.type.toLowerCase())) {
+      window.alert("Format d'image non pris en charge.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      window.alert("L'image ne doit pas dépasser 12 Mo avant compression.");
+      e.target.value = "";
+      return;
+    }
+
     try {
       const compressedFile = await imageCompression(file, {
         maxSizeMB: 0.5,
@@ -238,9 +250,15 @@ export default function MessageInput() {
       };
 
       mediaRecorder.onstop = () => {
-        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-        setAudioBlob(blob);
-        console.log("Taille de l'audio:", (blob.size / 1024).toFixed(0), "Ko");
+        const blob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || "audio/webm" });
+        if (blob.size > 12 * 1024 * 1024) {
+          window.alert("La note vocale dépasse la limite de 12 Mo.");
+          setAudioBlob(null);
+        } else if (blob.size === 0) {
+          window.alert("La note vocale est vide. Réessaie l'enregistrement.");
+        } else {
+          setAudioBlob(blob);
+        }
         stream.getTracks().forEach((track) => track.stop());
       };
 
@@ -460,7 +478,7 @@ export default function MessageInput() {
         <div className="flex-1 min-w-0 flex items-center gap-1 sm:gap-2 border border-zinc-300 dark:border-zinc-700 rounded-full px-2 sm:px-3 py-1.5 sm:py-2 bg-white/70 dark:bg-zinc-900/60 focus-within:border-accent-600 focus-within:ring-2 focus-within:ring-accent-600/15 transition-colors">
           <input
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
             ref={fileInputRef}
             onChange={handleImageSelect}
             className="hidden"

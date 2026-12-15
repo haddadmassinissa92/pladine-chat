@@ -279,6 +279,15 @@ export const useChatStore = create((set, get) => ({
       ? data.replyTo
       : data.replyTo?._id;
 
+    const imageTypes = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"];
+    const audioTypes = ["audio/webm", "audio/ogg", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/wav", "audio/x-wav"];
+    if (data.image && (!imageTypes.includes(data.image.type?.toLowerCase()) || data.image.size > 12 * 1024 * 1024)) {
+      return { success: false, message: "Image invalide ou trop volumineuse (12 Mo maximum)." };
+    }
+    if (data.audio && (!audioTypes.includes(data.audio.type?.split(";")[0].toLowerCase()) || data.audio.size > 12 * 1024 * 1024)) {
+      return { success: false, message: "Format audio invalide ou fichier trop volumineux (12 Mo maximum)." };
+    }
+
     try {
       const formData = new FormData();
       if (data.text) formData.append("text", data.text);

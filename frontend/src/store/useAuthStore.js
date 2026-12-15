@@ -238,6 +238,13 @@ export const useAuthStore = create((set, get) => ({
 
   // Fonction pour mettre à jour la photo de profil
   updateProfile: async (file) => {
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"];
+    if (!file || !allowedTypes.includes(file.type?.toLowerCase())) {
+      return { success: false, message: "Format d'image non pris en charge." };
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      return { success: false, message: "La photo de profil ne doit pas dépasser 5 Mo." };
+    }
     try {
       const formData = new FormData();
       formData.append("avatar", file);
