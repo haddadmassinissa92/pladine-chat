@@ -153,6 +153,7 @@ router.put(
   '/invites/:id/respond',
   protect,
   param('id').isMongoId().withMessage('Groupe invalide.'),
+  body('accept').isBoolean({ strict: true }).withMessage('La réponse à l’invitation est invalide.'),
   validate,
   respondToGroupInvite,
 );

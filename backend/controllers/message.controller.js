@@ -427,6 +427,10 @@ exports.sendMessage = async (req, res) => {
         (m) => m.toString() === senderId.toString(),
       );
 
+      if (group.blockedMembers?.some((u) => u.toString() === senderId.toString())) {
+        return res.status(403).json({ message: "Tu as été bloqué dans ce groupe et ne peux pas y écrire." });
+      }
+
       if (!isMember) {
         // Seuls les groupes découvrables acceptent un message de "candidature"
         // de la part d'un non-membre
@@ -701,6 +705,12 @@ exports.deleteMessage = async (req, res) => {
     if (message.sender.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: "Action non autorisée." });
     }
+    if (message.group) {
+      const group = await Group.findById(message.group).select("members");
+      if (!group || !group.members.some((m) => m.toString() === req.user._id.toString())) {
+        return res.status(403).json({ message: "Tu n'es plus membre de ce groupe." });
+      }
+    }
 
     await message.deleteOne();
 
@@ -728,10 +738,11 @@ exports.deleteConversation = async (req, res) => {
     // Vider un groupe efface l'historique de TOUS ses membres : réservé au
     // créateur et aux administrateurs (n'importe quel membre pouvait le faire)
     if (isGroup === "true") {
-      const groupToClear = await Group.findById(id).select("createdBy admins");
+      const groupToClear = await Group.findById(id).select("createdBy admins members");
+      const isMember = groupToClear?.members?.some((m) => m.toString() === myId.toString());
       const isOwner = groupToClear?.createdBy?.toString() === myId.toString();
       const isAdmin = groupToClear?.admins?.some((a) => a.toString() === myId.toString());
-      if (!groupToClear || (!isOwner && !isAdmin)) {
+      if (!groupToClear || !isMember || (!isOwner && !isAdmin)) {
         return res.status(403).json({ message: "Seul un administrateur peut vider ce groupe." });
       }
     }
@@ -789,6 +800,12 @@ exports.editMessage = async (req, res) => {
     }
     if (message.sender.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: "Action non autorisée." });
+    }
+    if (message.group) {
+      const group = await Group.findById(message.group).select("members");
+      if (!group || !group.members.some((m) => m.toString() === req.user._id.toString())) {
+        return res.status(403).json({ message: "Tu n'es plus membre de ce groupe." });
+      }
     }
 
     // Conserve l'ancienne version dans l'historique avant de l'écraser
@@ -943,6 +960,25 @@ exports.scheduleMessage = async (req, res) => {
     if (scheduledDate.getTime() - Date.now() > 365 * 24 * 60 * 60 * 1000) {
       return res.status(400).json({ message: "La date est trop lointaine (un an maximum)." });
     }
+    if (groupId) {
+      const group = await Group.findById(groupId).select("members blockedMembers");
+      if (!group) return res.status(404).json({ message: "Groupe introuvable." });
+      const isMember = group.members.some((m) => m.toString() === senderId.toString());
+      const isBlocked = group.blockedMembers?.some((m) => m.toString() === senderId.toString());
+      if (!isMember || isBlocked) {
+        return res.status(403).json({ message: "Tu ne peux pas programmer un message dans ce groupe." });
+      }
+    } else {
+      const [sender, receiver] = await Promise.all([
+        User.findById(senderId).select("blockedUsers"),
+        User.findById(receiverId).select("blockedUsers"),
+      ]);
+      if (!receiver) return res.status(404).json({ message: "Utilisateur introuvable." });
+      const blocked = sender?.blockedUsers?.some((u) => u.toString() === receiverId) ||
+        receiver.blockedUsers?.some((u) => u.toString() === senderId.toString());
+      if (blocked) return res.status(403).json({ message: "Impossible de programmer ce message : utilisateur bloqué." });
+    }
+
     const pendingCount = await ScheduledMessage.countDocuments({ sender: senderId });
     if (pendingCount >= 50) {
       return res.status(400).json({ message: "Trop de messages programmés en attente (50 maximum)." });

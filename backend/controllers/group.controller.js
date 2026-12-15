@@ -1,5 +1,6 @@
 const Group = require("../models/group.model");
-const { getReceiverSocketId, io } = require("../socket");
+const User = require("../models/user.model");
+const { getReceiverSocketId, io, invalidateGroupCache, removeUserFromGroupCalls } = require("../socket");
 
 // Créer un nouveau groupe : le créateur en devient membre immédiatement,
 // mais les autres personnes choisies reçoivent une INVITATION (elles ne
@@ -9,9 +10,16 @@ exports.createGroup = async (req, res) => {
     const { name, members = [] } = req.body;
     const createdBy = req.user._id;
 
-    const invitedMembers = [...new Set(members)].filter(
+    if (!Array.isArray(members)) {
+      return res.status(400).json({ message: "Liste de membres invalide." });
+    }
+    const invitedMembers = [...new Set(members.map(String))].filter(
       (m) => m !== createdBy.toString(),
     );
+    const existingUsers = await User.find({ _id: { $in: invitedMembers } }).select("_id");
+    if (existingUsers.length !== invitedMembers.length) {
+      return res.status(400).json({ message: "Un ou plusieurs utilisateurs sont introuvables." });
+    }
 
     const group = await Group.create({
       name,
@@ -125,7 +133,8 @@ exports.deleteGroup = async (req, res) => {
     if (!group) {
       return res.status(404).json({ message: "Groupe introuvable." });
     }
-    if (group.createdBy.toString() !== req.user._id.toString()) {
+    const isMember = group.members.some((m) => m.toString() === req.user._id.toString());
+  if (!isMember || group.createdBy.toString() !== req.user._id.toString()) {
       return res
         .status(403)
         .json({ message: "Seul le créateur peut supprimer le groupe." });
@@ -177,9 +186,10 @@ const requireGroupCreatorOrAdmin = async (req, res, id) => {
     return null;
   }
   const myId = req.user._id.toString();
+  const isMember = group.members.some((m) => m.toString() === myId);
   const isCreator = group.createdBy.toString() === myId;
   const isAdmin = group.admins?.some((a) => a.toString() === myId);
-  if (!isCreator && !isAdmin) {
+  if (!isMember || (!isCreator && !isAdmin)) {
     res.status(403).json({ message: "Action réservée aux administrateurs du groupe." });
     return null;
   }
@@ -204,6 +214,10 @@ exports.toggleAdmin = async (req, res) => {
       return res
         .status(400)
         .json({ message: "Le créateur est déjà administrateur du groupe." });
+    }
+
+    if (!group.members.some((m) => m.toString() === memberId)) {
+      return res.status(404).json({ message: "Cet utilisateur n'est pas membre du groupe." });
     }
 
     const isAlreadyAdmin = group.admins.some((a) => a.toString() === memberId);
@@ -268,7 +282,16 @@ exports.addMembers = async (req, res) => {
 
     const currentMemberIds = group.members.map((m) => m.toString());
     const currentInviteIds = group.pendingInvites.map((m) => m.toString());
-    const newInviteIds = members.filter(
+    const requestedIds = [...new Set(members.map(String))];
+    const validUsers = await User.find({ _id: { $in: requestedIds } }).select("_id");
+    if (validUsers.length !== requestedIds.length) {
+      return res.status(400).json({ message: "Un ou plusieurs utilisateurs sont introuvables." });
+    }
+    const blockedIds = group.blockedMembers.map(String);
+    if (requestedIds.some((m) => blockedIds.includes(m))) {
+      return res.status(400).json({ message: "Un utilisateur bloqué ne peut pas être invité." });
+    }
+    const newInviteIds = requestedIds.filter(
       (m) => !currentMemberIds.includes(m) && !currentInviteIds.includes(m),
     );
 
@@ -338,10 +361,16 @@ exports.respondToGroupInvite = async (req, res) => {
     );
 
     if (accept) {
-      group.members.push(myId);
+      if (group.blockedMembers.some((m) => m.toString() === myId.toString())) {
+        return res.status(403).json({ message: "Tu es bloqué dans ce groupe." });
+      }
+      if (!group.members.some((m) => m.toString() === myId.toString())) {
+        group.members.push(myId);
+      }
     }
 
     await group.save();
+    invalidateGroupCache?.(id);
     await group.populate("members", "username");
 
     broadcastGroupUpdate(group);
@@ -367,6 +396,9 @@ exports.removeMember = async (req, res) => {
     const group = await requireGroupCreatorOrAdmin(req, res, id);
     if (!group) return;
 
+    if (!group.members.some((m) => m.toString() === memberId)) {
+      return res.status(404).json({ message: "Cet utilisateur n'est pas membre du groupe." });
+    }
     if (memberId === group.createdBy.toString()) {
       return res
         .status(400)
@@ -387,8 +419,12 @@ exports.removeMember = async (req, res) => {
       (m) => m.toString() !== memberId,
     );
     group.admins = group.admins.filter((a) => a.toString() !== memberId);
+    group.pendingInvites = group.pendingInvites.filter((a) => a.toString() !== memberId);
+    group.joinRequests = group.joinRequests.filter((a) => a.toString() !== memberId);
 
     await group.save();
+    invalidateGroupCache?.(id);
+    removeUserFromGroupCalls?.(id, memberId);
     await group.populate("members", "username");
 
     broadcastGroupUpdate(group);
@@ -422,6 +458,9 @@ exports.toggleBlockMember = async (req, res) => {
     const group = await requireGroupCreatorOrAdmin(req, res, id);
     if (!group) return;
 
+    if (!group.members.some((m) => m.toString() === memberId)) {
+      return res.status(404).json({ message: "Cet utilisateur n'est pas membre du groupe." });
+    }
     if (memberId === group.createdBy.toString()) {
       return res
         .status(400)
@@ -449,6 +488,8 @@ exports.toggleBlockMember = async (req, res) => {
     }
 
     await group.save();
+    invalidateGroupCache?.(id);
+    if (!isBlocked) removeUserFromGroupCalls?.(id, memberId);
     await group.populate("members", "username");
 
     broadcastGroupUpdate(group);
@@ -528,6 +569,12 @@ exports.requestToJoin = async (req, res) => {
     if (group.members.some((m) => m.toString() === myId.toString())) {
       return res.status(400).json({ message: "Tu es déjà membre de ce groupe." });
     }
+    if (group.blockedMembers.some((u) => u.toString() === myId.toString())) {
+      return res.status(403).json({ message: "Tu es bloqué dans ce groupe." });
+    }
+    if (group.pendingInvites.some((u) => u.toString() === myId.toString())) {
+      return res.status(400).json({ message: "Tu as déjà une invitation en attente." });
+    }
     if (group.joinRequests.some((u) => u.toString() === myId.toString())) {
       return res.status(400).json({ message: "Demande déjà envoyée." });
     }
@@ -563,12 +610,18 @@ exports.approveJoinRequest = async (req, res) => {
     if (!group.joinRequests.some((u) => u.toString() === userId)) {
       return res.status(400).json({ message: "Aucune demande de cet utilisateur." });
     }
+    const requestedUser = await User.findById(userId).select("_id");
+    if (!requestedUser) return res.status(404).json({ message: "Utilisateur introuvable." });
+    if (group.blockedMembers.some((u) => u.toString() === userId)) {
+      return res.status(403).json({ message: "Cet utilisateur est bloqué dans le groupe." });
+    }
 
     group.joinRequests = group.joinRequests.filter(
       (u) => u.toString() !== userId,
     );
-    group.members.push(userId);
+    if (!group.members.some((u) => u.toString() === userId)) group.members.push(userId);
     await group.save();
+    invalidateGroupCache?.(id);
     await group.populate("members", "username");
     await group.populate("joinRequests", "username");
 
@@ -624,6 +677,9 @@ exports.rejectJoinRequest = async (req, res) => {
 
     const group = await requireGroupCreator(req, res, id);
     if (!group) return;
+    if (!group.joinRequests.some((u) => u.toString() === userId)) {
+      return res.status(400).json({ message: "Aucune demande de cet utilisateur." });
+    }
 
     group.joinRequests = group.joinRequests.filter(
       (u) => u.toString() !== userId,

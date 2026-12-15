@@ -54,7 +54,7 @@ const createOwnerAndMember = async () => {
 
 describe('GET /api/groups — résumé optimisé', () => {
   it('renvoie le dernier message et le compteur non lu du groupe', async () => {
-    const { memberCookie, memberId } = await createOwnerAndMember();
+    const { ownerCookie, memberCookie, memberId } = await createOwnerAndMember();
     const ownerRes = await request(app).post('/api/auth/signup').send({
       username: 'owner2',
       email: 'owner2@example.com',
@@ -116,7 +116,7 @@ describe('POST /api/groups', () => {
 
   describe('invitations aux groupes', () => {
     it('permet de consulter puis accepter une invitation', async () => {
-      const { memberCookie, memberId } = await createOwnerAndMember();
+      const { ownerCookie, memberCookie, memberId } = await createOwnerAndMember();
       const created = await request(app)
         .post('/api/groups')
         .set('Cookie', ownerCookie)
@@ -151,7 +151,7 @@ describe('POST /api/groups', () => {
     });
 
     it('retire une invitation refusée sans ajouter le membre', async () => {
-      const { memberCookie, memberId } = await createOwnerAndMember();
+      const { ownerCookie, memberCookie, memberId } = await createOwnerAndMember();
       const created = await request(app)
         .post('/api/groups')
         .set('Cookie', ownerCookie)

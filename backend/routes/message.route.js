@@ -9,7 +9,7 @@ const router = express.Router();
 const rateLimit = require('express-rate-limit');
 
 // Importation de l'outil de validation des données envoyées par le client
-const { body, param, validationResult } = require('express-validator');
+const { body, param, query, validationResult } = require('express-validator');
 
 // Importation des outils de contrôle de session 
 // et du gestionnaire de téléversement de fichiers tampons (Multer)
@@ -132,12 +132,24 @@ const reactValidation = [
     .withMessage('Emoji invalide.'),
 ];
 
+const conversationValidation = [
+  param('id').isMongoId().withMessage('Conversation invalide.'),
+  query('isGroup').optional().isIn(['true', 'false']).withMessage('Type de conversation invalide.'),
+];
+const messageIdValidation = [param('id').isMongoId().withMessage('Message invalide.')];
+const scheduleValidation = [
+  param('id').isMongoId().withMessage('Destinataire invalide.'),
+  body('groupId').optional({ checkFalsy: true }).isMongoId().withMessage('Groupe invalide.'),
+  body('text').isString().trim().notEmpty().isLength({ max: 2000 }).withMessage('Message invalide.'),
+  body('scheduledFor').isISO8601().withMessage('Date de programmation invalide.'),
+];
+
 // Enregistrement des points d'accès sécurisés encadrant 
 // le cycle de vie complet, l'interactivité et l'état des messages échangés
 router.get('/link-preview', protect, linkPreviewLimiter, getLinkPreview);
-router.get('/:id', protect, getMessages);
-router.get('/around-date/:id', protect, getMessagesAroundDate);
-router.get('/search/:id', protect, searchMessages);//
+router.get('/:id', protect, conversationValidation, validate, getMessages);
+router.get('/around-date/:id', protect, conversationValidation, validate, getMessagesAroundDate);
+router.get('/search/:id', protect, conversationValidation, validate, searchMessages);//
 router.get('/search-all/global', protect, searchAllConversations);
 router.get('/scheduled/mine', protect, getScheduledMessages);
 router.post(
@@ -149,11 +161,11 @@ router.post(
   validate,
   sendMessage,
 );
-router.post('/schedule/:id', protect, sendMessageLimiter, scheduleMessage);
-router.delete('/:id', protect, deleteMessage);
-router.delete('/conversation/:id', protect, deleteConversation);
-router.delete('/scheduled/:id', protect, cancelScheduledMessage);
-router.put('/read/:id', protect, markMessagesAsRead);
+router.post('/schedule/:id', protect, sendMessageLimiter, scheduleValidation, validate, scheduleMessage);
+router.delete('/:id', protect, messageIdValidation, validate, deleteMessage);
+router.delete('/conversation/:id', protect, conversationValidation, validate, deleteConversation);
+router.delete('/scheduled/:id', protect, messageIdValidation, validate, cancelScheduledMessage);
+router.put('/read/:id', protect, conversationValidation, validate, markMessagesAsRead);
 router.put('/:id', protect, editMessageValidation, validate, editMessage);
 router.put('/react/:id', protect, reactValidation, validate, reactToMessage);
 router.put('/pin/:id', protect, param('id').isMongoId().withMessage('Message invalide.'), validate, togglePinMessage);

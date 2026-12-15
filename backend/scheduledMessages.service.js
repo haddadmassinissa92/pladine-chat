@@ -25,7 +25,10 @@ async function deliverScheduledMessage(scheduled, { getReceiverSocketId, io, sen
     const isMember = group.members.some(
       (m) => m.toString() === scheduled.sender.toString(),
     );
-    if (!isMember) return; // plus membre du groupe depuis la programmation
+    const isBlocked = group.blockedMembers?.some(
+      (m) => m.toString() === scheduled.sender.toString(),
+    );
+    if (!isMember || isBlocked) return; // accès révoqué depuis la programmation
 
     const newMessage = await Message.create({
       sender: scheduled.sender,

@@ -155,6 +155,17 @@ async function isBlockedBetween(userA, userB) {
 const groupCache = new Map();
 const GROUP_CACHE_MS = 15000;
 
+function invalidateGroupCache(groupId) {
+  groupCache.delete(String(groupId));
+}
+
+async function getFreshGroupMemberIds(groupId) {
+  const group = await Group.findById(groupId).select("members");
+  const members = group ? group.members.map(String) : [];
+  groupCache.set(String(groupId), { members, expires: Date.now() + GROUP_CACHE_MS });
+  return members;
+}
+
 async function getGroupMemberIds(groupId) {
   const cached = groupCache.get(groupId);
   if (cached && cached.expires > Date.now()) return cached.members;
@@ -201,6 +212,19 @@ function areCallPeers(a, b) {
 
 // groupId -> { userId -> { socketId, userId, username, avatar } }
 const groupCallRooms = {};
+
+function removeUserFromGroupCalls(groupId, userId) {
+  const room = groupCallRooms[String(groupId)];
+  if (!room || !room[String(userId)]) return;
+  delete room[String(userId)];
+  Object.values(room).forEach((participant) => {
+    io.to(participant.socketId).emit("userLeftGroupCall", {
+      groupId: String(groupId),
+      userId: String(userId),
+    });
+  });
+  if (Object.keys(room).length === 0) delete groupCallRooms[String(groupId)];
+}
 
 function findSharedCallRoom(userA, userB) {
   return Object.keys(groupCallRooms).find(
@@ -291,7 +315,7 @@ io.on("connection", (socket) => {
 
   const relayGroupTyping = async (groupId, event) => {
     if (!isId(groupId)) return;
-    const members = await getGroupMemberIds(groupId);
+    const members = await getFreshGroupMemberIds(groupId);
     if (!members.includes(me)) return;
     members
       .filter((memberId) => memberId !== me)
@@ -371,7 +395,7 @@ io.on("connection", (socket) => {
 
   on("startGroupCall", async ({ groupId, targetUserIds, callType }) => {
     if (!isId(groupId) || !["audio", "video"].includes(callType)) return;
-    const members = await getGroupMemberIds(groupId);
+    const members = await getFreshGroupMemberIds(groupId);
     if (!members.includes(me)) return;
 
     // On ne sonne que chez les vrais membres du groupe, jamais chez n'importe qui
@@ -393,7 +417,7 @@ io.on("connection", (socket) => {
 
   on("joinGroupCall", async ({ groupId }) => {
     if (!isId(groupId)) return;
-    const members = await getGroupMemberIds(groupId);
+    const members = await getFreshGroupMemberIds(groupId);
     if (!members.includes(me)) return;
 
     if (!groupCallRooms[groupId]) groupCallRooms[groupId] = {};
@@ -422,8 +446,13 @@ io.on("connection", (socket) => {
     });
   });
 
-  on("groupCallOffer", ({ to, offer, groupId }) => {
+  on("groupCallOffer", async ({ to, offer, groupId }) => {
     if (!isId(to) || !isId(groupId) || !isSignalPayload(offer)) return;
+    const members = await getFreshGroupMemberIds(groupId);
+    if (!members.includes(me) || !members.includes(to)) {
+      removeUserFromGroupCalls(groupId, me);
+      return;
+    }
     const room = groupCallRooms[groupId];
     if (!room || !room[me] || !room[to]) return;
     io.to(room[to].socketId).emit("incomingGroupCallOffer", {
@@ -515,4 +544,6 @@ module.exports = {
   getOnlineUserIds,
   getVisibleOnlineUserIds,
   broadcastOnlineUsers,
+  invalidateGroupCache,
+  removeUserFromGroupCalls,
 };
