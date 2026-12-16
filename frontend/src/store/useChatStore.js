@@ -415,8 +415,8 @@ export const useChatStore = create((set, get) => ({
     try {
       const formData = new FormData();
       if (message.text) formData.append("text", message.text);
-      if (message.image) formData.append("forwardedImage", message.image);
-      if (message.audio) formData.append("forwardedAudio", message.audio);
+      if (message.image && message._id) formData.append("forwardedImageMessageId", message._id);
+      if (message.audio && message._id) formData.append("forwardedAudioMessageId", message._id);
       if (target.groupId) formData.append("groupId", target.groupId);
 
       const targetId = target.groupId || target.userId;
