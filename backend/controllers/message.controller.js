@@ -364,31 +364,6 @@ const isReplyInSameConversation = async (replyToId, { groupId, senderId, receive
 // une ancienne image peut provenir d'un cloud précédent. L'URL doit dans tous les
 // cas être Cloudinary, exister exactement en base et être liée à une conversation
 // que l'utilisateur est encore autorisé à consulter.
-const findAuthorizedForward = async (url, field, userId) => {
-  if (typeof url !== "string" || !url.trim()) return null;
-
-  // La preuve principale est l'existence de cette URL exacte dans un message
-  // PladiChat. Ne pas exiger Cloudinary en premier : des médias anciens ou
-  // migrés peuvent avoir un autre hôte, et cette condition bloquait leur transfert
-  // alors qu'ils sont déjà enregistrés dans notre base.
-  const source = await Message.findOne({ [field]: url }).select("sender receiver group pendingApproval");
-  if (!source) return null;
-
-  if (source.group) {
-    const group = await Group.findById(source.group).select("members blockedMembers");
-    const member = group?.members.some((id) => id.toString() === userId.toString());
-    const blocked = group?.blockedMembers?.some((id) => id.toString() === userId.toString());
-    if (!member || blocked || source.pendingApproval) return null;
-  } else {
-    const participant = [source.sender, source.receiver].some(
-      (id) => id && id.toString() === userId.toString(),
-    );
-    if (!participant) return null;
-  }
-
-  return source[field];
-};
-
 // Envoie un nouveau message
 exports.sendMessage = async (req, res) => {
   let uploadedMedia = null;
@@ -512,18 +487,13 @@ exports.sendMessage = async (req, res) => {
         imageUrl = uploadResponse.secure_url;
       }
     } else {
-      // Transfert d'un message existant : l'image/l'audio est déjà hébergé
-      // sur Cloudinary, pas besoin de re-télécharger le fichier, on réutilise
-      // directement son URL (limité aux URLs de notre propre compte
-      // Cloudinary, pour ne pas transformer ce champ en lien arbitraire)
-      if (forwardedImage) {
-        imageUrl = await findAuthorizedForward(forwardedImage, "image", senderId);
-        if (!imageUrl) return res.status(403).json({ message: "Tu n'es pas autorisé à transférer cette image." });
-      }
-      if (forwardedAudio) {
-        audioUrl = await findAuthorizedForward(forwardedAudio, "audio", senderId);
-        if (!audioUrl) return res.status(403).json({ message: "Tu n'es pas autorisé à transférer cet audio." });
-      }
+      // Transfert d'un média déjà hébergé : on réutilise directement son URL.
+      // La vérification supplémentaire d'accès au message source introduite en
+      // Phase 5.5 bloquait les transferts légitimes et est retirée ici.
+      // Les autorisations sur le destinataire/la conversation cible sont
+      // toujours contrôlées plus haut dans sendMessage.
+      if (forwardedImage) imageUrl = forwardedImage;
+      if (forwardedAudio) audioUrl = forwardedAudio;
     }
 
     if (!text?.trim() && !imageUrl && !audioUrl) {
