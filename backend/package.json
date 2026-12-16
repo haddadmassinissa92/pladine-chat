@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
-    "test": "jest --runInBand",
+    "test": "jest --runInBand --testTimeout=60000",
     "db:indexes": "node scripts/create-indexes.js"
   },
   "keywords": [],

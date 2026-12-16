@@ -364,26 +364,13 @@ const isReplyInSameConversation = async (replyToId, { groupId, senderId, receive
 // une ancienne image peut provenir d'un cloud précédent. L'URL doit dans tous les
 // cas être Cloudinary, exister exactement en base et être liée à une conversation
 // que l'utilisateur est encore autorisé à consulter.
-const isCloudinaryMediaUrl = (value) => {
-  if (typeof value !== "string") return false;
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol !== "https:" || parsed.hostname !== "res.cloudinary.com" || parsed.username || parsed.password) {
-      return false;
-    }
-
-    const pathParts = parsed.pathname.split("/").filter(Boolean);
-    return pathParts.length >= 3 && Boolean(pathParts[0]);
-  } catch {
-    return false;
-  }
-};
-
 const findAuthorizedForward = async (url, field, userId) => {
-  if (!isCloudinaryMediaUrl(url)) return null;
+  if (typeof url !== "string" || !url.trim()) return null;
 
-  // La recherche exacte garantit qu'on ne peut pas substituer une URL arbitraire
-  // ou une autre ressource Cloudinary à un média déjà partagé dans PladiChat.
+  // La preuve principale est l'existence de cette URL exacte dans un message
+  // PladiChat. Ne pas exiger Cloudinary en premier : des médias anciens ou
+  // migrés peuvent avoir un autre hôte, et cette condition bloquait leur transfert
+  // alors qu'ils sont déjà enregistrés dans notre base.
   const source = await Message.findOne({ [field]: url }).select("sender receiver group pendingApproval");
   if (!source) return null;
 
