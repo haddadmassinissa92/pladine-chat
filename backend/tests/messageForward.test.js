@@ -60,12 +60,12 @@ describe('Transfert sécurisé des médias Cloudinary', () => {
     try {
       const { senderId, senderCookie, receiverId } = await createUsers();
       const imageUrl = 'https://res.cloudinary.com/pladichat-cloud/image/upload/v123/chat-app/photo.jpg';
-      await Message.create({ sender: senderId, receiver: receiverId, image: imageUrl });
+      const sourceMessage = await Message.create({ sender: senderId, receiver: receiverId, image: imageUrl });
 
       const response = await request(app)
         .post(`/api/messages/send/${receiverId}`)
         .set('Cookie', senderCookie)
-        .send({ forwardedImage: imageUrl });
+        .send({ forwardedImageMessageId: sourceMessage._id.toString() });
 
       expect(response.statusCode).toBe(201);
       expect(response.body.image).toBe(imageUrl);
@@ -82,12 +82,12 @@ describe('Transfert sécurisé des médias Cloudinary', () => {
     try {
       const { senderId, receiverId, outsiderCookie } = await createUsers();
       const imageUrl = 'https://res.cloudinary.com/pladichat-cloud/image/upload/v123/chat-app/private.jpg';
-      await Message.create({ sender: senderId, receiver: receiverId, image: imageUrl });
+      const sourceMessage = await Message.create({ sender: senderId, receiver: receiverId, image: imageUrl });
 
       const response = await request(app)
         .post(`/api/messages/send/${senderId}`)
         .set('Cookie', outsiderCookie)
-        .send({ forwardedImage: imageUrl });
+        .send({ forwardedImageMessageId: sourceMessage._id.toString() });
 
       expect(response.statusCode).toBe(403);
       expect(response.body.message).toBe("Tu n'es pas autorisé à transférer cette image.");
@@ -104,12 +104,12 @@ describe('Transfert sécurisé des médias Cloudinary', () => {
     try {
       const { senderId, senderCookie, receiverId } = await createUsers();
       const imageUrl = 'https://res.cloudinary.com/another-cloud/image/upload/v123/chat-app/photo.jpg';
-      await Message.create({ sender: senderId, receiver: receiverId, image: imageUrl });
+      const sourceMessage = await Message.create({ sender: senderId, receiver: receiverId, image: imageUrl });
 
       const response = await request(app)
         .post(`/api/messages/send/${receiverId}`)
         .set('Cookie', senderCookie)
-        .send({ forwardedImage: imageUrl });
+        .send({ forwardedImageMessageId: sourceMessage._id.toString() });
 
       expect(response.statusCode).toBe(201);
       expect(response.body.image).toBe(imageUrl);

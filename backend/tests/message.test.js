@@ -293,15 +293,20 @@ describe('POST /api/messages/send/:id', () => {
   });
 
   it('transfère une image Cloudinary sans texte', async () => {
-    const { senderCookie, receiverId } = await createSenderAndReceiver();
+    const { senderCookie, senderId, receiverId } = await createSenderAndReceiver();
     const originalCloudName = process.env.CLOUDINARY_CLOUD_NAME;
     process.env.CLOUDINARY_CLOUD_NAME = 'test-cloud';
 
     try {
+      const sourceMessage = await Message.create({
+        sender: senderId,
+        receiver: receiverId,
+        image: 'https://res.cloudinary.com/test-cloud/image/upload/test.jpg',
+      });
       const res = await request(app)
         .post(`/api/messages/send/${receiverId}`)
         .set('Cookie', senderCookie)
-        .field('forwardedImage', 'https://res.cloudinary.com/test-cloud/image/upload/test.jpg');
+        .send({ forwardedImageMessageId: sourceMessage._id.toString() });
 
       expect(res.statusCode).toBe(201);
       expect(res.body.image).toBe('https://res.cloudinary.com/test-cloud/image/upload/test.jpg');

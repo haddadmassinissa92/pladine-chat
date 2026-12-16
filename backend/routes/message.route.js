@@ -100,7 +100,7 @@ const sendMessageValidation = [
     .isMongoId()
     .withMessage('Destinataire invalide.'),
   body('text').custom((value, { req }) => {
-    if (!value?.trim() && !req.file && !req.body.forwardedImage && !req.body.forwardedAudio) {
+    if (!value?.trim() && !req.file && !req.body.forwardedImageMessageId && !req.body.forwardedAudioMessageId) {
       throw new Error('Un message doit contenir du texte ou une pièce jointe.');
     }
     return true;

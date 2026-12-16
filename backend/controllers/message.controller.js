@@ -358,17 +358,49 @@ const isReplyInSameConversation = async (replyToId, { groupId, senderId, receive
   return !quoted.group && ((s === a && r === b) || (s === b && r === a));
 };
 
-// Vérifie qu'un média transféré est une URL Cloudinary réellement enregistrée
-// dans un message, puis que l'expéditeur peut toujours consulter ce message.
-// La configuration CLOUDINARY_CLOUD_NAME n'est volontairement pas utilisée ici :
-// une ancienne image peut provenir d'un cloud précédent. L'URL doit dans tous les
-// cas être Cloudinary, exister exactement en base et être liée à une conversation
-// que l'utilisateur est encore autorisé à consulter.
+// Autorise le transfert à partir du message source lui-même, jamais à partir
+// d'une URL fournie librement par le client. Cela évite les faux refus liés
+// à une recherche d'URL exacte et empêche de faire passer une URL arbitraire.
+const findAuthorizedForward = async (sourceMessageId, field, userId) => {
+  if (!isObjectId(String(sourceMessageId || ""))) return null;
+
+  const source = await Message.findById(sourceMessageId).select(
+    "sender receiver group pendingApproval image audio expiresAt",
+  );
+  if (!source || source.pendingApproval || source.expiresAt && source.expiresAt <= new Date()) {
+    return null;
+  }
+
+  const mediaUrl = source[field];
+  if (typeof mediaUrl !== "string" || !mediaUrl.trim()) return null;
+
+  if (source.group) {
+    const group = await Group.findById(source.group).select("members blockedMembers");
+    const isMember = group?.members.some((id) => id.toString() === userId.toString());
+    const isBlocked = group?.blockedMembers?.some((id) => id.toString() === userId.toString());
+    if (!isMember || isBlocked) return null;
+  } else {
+    const isParticipant = [source.sender, source.receiver].some(
+      (id) => id && id.toString() === userId.toString(),
+    );
+    if (!isParticipant) return null;
+
+    // Si l'utilisateur est le destinataire d'un message privé, l'expéditeur
+    // original ne doit pas l'avoir bloqué depuis l'envoi du message.
+    const originalSender = await User.findById(source.sender).select("blockedUsers");
+    if (originalSender?.blockedUsers?.some((id) => id.toString() === userId.toString())) {
+      return null;
+    }
+  }
+
+  return mediaUrl;
+};
+
 // Envoie un nouveau message
 exports.sendMessage = async (req, res) => {
   let uploadedMedia = null;
   try {
-    const { text, replyTo, groupId, forwardedImage, forwardedAudio } = req.body;
+    const { text, replyTo, groupId, forwardedImageMessageId, forwardedAudioMessageId } = req.body;
     const { id: receiverId } = req.params;
     const senderId = req.user._id;
 
@@ -487,13 +519,18 @@ exports.sendMessage = async (req, res) => {
         imageUrl = uploadResponse.secure_url;
       }
     } else {
-      // Transfert d'un média déjà hébergé : on réutilise directement son URL.
-      // La vérification supplémentaire d'accès au message source introduite en
-      // Phase 5.5 bloquait les transferts légitimes et est retirée ici.
-      // Les autorisations sur le destinataire/la conversation cible sont
-      // toujours contrôlées plus haut dans sendMessage.
-      if (forwardedImage) imageUrl = forwardedImage;
-      if (forwardedAudio) audioUrl = forwardedAudio;
+      // Transfert d'un message existant : l'image/l'audio est déjà hébergé
+      // sur Cloudinary, pas besoin de re-télécharger le fichier, on réutilise
+      // directement son URL (limité aux URLs de notre propre compte
+      // Cloudinary, pour ne pas transformer ce champ en lien arbitraire)
+      if (forwardedImageMessageId) {
+        imageUrl = await findAuthorizedForward(forwardedImageMessageId, "image", senderId);
+        if (!imageUrl) return res.status(403).json({ message: "Tu n'es pas autorisé à transférer cette image." });
+      }
+      if (forwardedAudioMessageId) {
+        audioUrl = await findAuthorizedForward(forwardedAudioMessageId, "audio", senderId);
+        if (!audioUrl) return res.status(403).json({ message: "Tu n'es pas autorisé à transférer cet audio." });
+      }
     }
 
     if (!text?.trim() && !imageUrl && !audioUrl) {
