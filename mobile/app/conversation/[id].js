@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { EmojiKeyboard, fr } from 'rn-emoji-keyboard';
 import * as ImagePicker from 'expo-image-picker';
+import * as SecureStore from 'expo-secure-store';
 import {
   AudioModule,
   RecordingPresets,
@@ -24,6 +25,14 @@ import { useTheme } from '../../src/theme';
 const idOf = (value) => (typeof value === 'string' ? value : value?._id);
 const MAX_VOICE_DURATION_MS = 2 * 60 * 1000;
 const QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
+const CHAT_WALLPAPERS = [
+  { label: 'Par défaut', value: 'default' },
+  { label: 'Lavande', value: '#f1edff' },
+  { label: 'Bleu doux', value: '#e8f3ff' },
+  { label: 'Vert doux', value: '#eaf7ef' },
+  { label: 'Rose doux', value: '#fff0f3' },
+  { label: 'Sable', value: '#f7f1e7' },
+];
 const reportReasons = [
   { value: 'harassment', label: 'Harcèlement' },
   { value: 'spam', label: 'Spam' },
@@ -59,7 +68,7 @@ function AudioMessage({ uri, mine, colors }) {
 }
 
 export default function ConversationScreen() {
-  const { id, kind, title } = useLocalSearchParams();
+  const { id, kind, title, jumpAt, messageId } = useLocalSearchParams();
   const isGroup = kind === 'group';
   const user = useAuthStore((state) => state.user);
   const socket = useAuthStore((state) => state.socket);
@@ -74,11 +83,15 @@ export default function ConversationScreen() {
   const pendingMessageAction = useRef(null);
   const autoStopTriggered = useRef(false);
   const skipAutoScroll = useRef(false);
+  const handledJump = useRef(null);
   const [messages, setMessages] = useState([]);
   const [hasMore, setHasMore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [groupMemberIds, setGroupMemberIds] = useState([]);
   const [text, setText] = useState('');
+  const [conversationWallpaper, setConversationWallpaper] = useState('default');
+  const [quickReplies, setQuickReplies] = useState(['Bonjour !', 'Je te réponds dès que possible.', 'Merci beaucoup 😊', 'D’accord, à tout à l’heure !']);
+  const [quickRepliesVisible, setQuickRepliesVisible] = useState(false);
   const [image, setImage] = useState(null);
   const [audioAttachment, setAudioAttachment] = useState(null);
   const [replyTo, setReplyTo] = useState(null);
@@ -110,15 +123,56 @@ export default function ConversationScreen() {
   const [error, setError] = useState('');
   const [successNotice, setSuccessNotice] = useState('');
 
+  useEffect(() => {
+    if (!id) return;
+    SecureStore.getItemAsync(`pladichat.wallpaper.${id}`).then((value) => setConversationWallpaper(value || 'default')).catch(() => {});
+  }, [id]);
+
+  const chooseWallpaper = () => Alert.alert('Fond de conversation', 'Choisis un fond pour cette conversation sur cet appareil.', [
+    ...CHAT_WALLPAPERS.map((option) => ({ text: option.label, onPress: async () => {
+      setConversationWallpaper(option.value);
+      try { if (option.value === 'default') await SecureStore.deleteItemAsync(`pladichat.wallpaper.${id}`); else await SecureStore.setItemAsync(`pladichat.wallpaper.${id}`, option.value); }
+      catch { Alert.alert('Erreur', 'Impossible d’enregistrer ce fond.'); }
+    } })),
+    { text: 'Annuler', style: 'cancel' },
+  ]);
+
+  useEffect(() => {
+    SecureStore.getItemAsync('pladichat.quick-replies.v1').then((raw) => {
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) setQuickReplies(parsed.filter((item) => typeof item === 'string').slice(0, 30));
+    }).catch(() => {});
+  }, []);
+
   const loadMessages = useCallback(async () => {
     setError('');
     try {
+      const jumpKey = jumpAt && messageId ? `${id}:${messageId}` : null;
+      const shouldJump = Boolean(jumpKey && handledJump.current !== jumpKey);
       const [response, groupsResponse] = await Promise.all([
-        api.get(`/messages/${id}`, { params: { isGroup } }),
+        shouldJump
+          ? api.get(`/messages/around-date/${id}`, { params: { isGroup, date: jumpAt } })
+          : api.get(`/messages/${id}`, { params: { isGroup } }),
         isGroup ? api.get('/groups') : Promise.resolve({ data: [] }),
       ]);
-      setMessages(response.data.messages || []);
-      setHasMore(Boolean(response.data.hasMore));
+      const loadedMessages = response.data.messages || [];
+      if (shouldJump) {
+        handledJump.current = jumpKey;
+        skipAutoScroll.current = true;
+        setMessages(loadedMessages);
+        setHasMore(Boolean(response.data.hasMoreBefore));
+        setHighlightedMessageId(messageId);
+        const targetIndex = loadedMessages.findIndex((message) => message._id === messageId);
+        setTimeout(() => {
+          if (targetIndex >= 0) listRef.current?.scrollToIndex({ index: targetIndex, animated: true, viewPosition: 0.5 });
+          skipAutoScroll.current = false;
+        }, 250);
+        setTimeout(() => setHighlightedMessageId(null), 2600);
+      } else {
+        setMessages(loadedMessages);
+        setHasMore(Boolean(response.data.hasMore));
+      }
       if (isGroup) {
         const group = groupsResponse.data.find((entry) => entry._id === id);
         setGroupMemberIds((group?.members || []).map(idOf));
@@ -129,7 +183,7 @@ export default function ConversationScreen() {
     } finally {
       setBusy(false);
     }
-  }, [id, isGroup]);
+  }, [id, isGroup, jumpAt, messageId]);
 
   // Le serveur renvoie les messages par pages : on charge les plus anciens à la demande
   const loadOlderMessages = async () => {
@@ -703,6 +757,9 @@ export default function ConversationScreen() {
             <Text numberOfLines={1} style={{ color: c.text, fontWeight: '800', fontSize: 16 }}>{title || 'Conversation'}</Text>
             {typing ? <Text style={{ color: c.primary, fontSize: 12, marginTop: 2 }}>{typing}</Text> : null}
           </View>
+          <Pressable onPress={chooseWallpaper} accessibilityRole="button" accessibilityLabel="Changer le fond de conversation" style={{ padding: 7 }}>
+            <Ionicons name="color-palette-outline" size={21} color={c.text} />
+          </Pressable>
           <Pressable
             onPress={() => {
               setSearchOpen((open) => !open);
@@ -748,6 +805,7 @@ export default function ConversationScreen() {
         {busy ? <ActivityIndicator color={c.primary} style={{ flex: 1 }} /> : (
           <FlatList
             ref={listRef}
+            style={{ backgroundColor: conversationWallpaper === 'default' ? c.bg : conversationWallpaper }}
             data={searchResults === null ? messages : searchResults}
             keyExtractor={(item) => item._id}
             renderItem={searchResults === null ? renderMessage : renderSearchResult}
@@ -813,6 +871,17 @@ export default function ConversationScreen() {
           <Text style={{ color: c.danger, paddingHorizontal: 18, paddingBottom: 5 }}>
             Enregistrement vocal {Math.floor(recorderState.durationMillis / 60000)}:{String(Math.floor(recorderState.durationMillis / 1000) % 60).padStart(2, '0')} — appuie sur stop pour terminer (max. 2 min).
           </Text>
+        ) : null}
+        {!editingMessage && quickReplies.length > 0 ? (
+          <View style={{ backgroundColor: c.surface, paddingHorizontal: 12, paddingTop: 7 }}>
+            <Pressable onPress={() => setQuickRepliesVisible((value) => !value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5 }}>
+              <Ionicons name="flash-outline" size={16} color={c.primary} />
+              <Text style={{ color: c.primary, fontSize: 12, fontWeight: '700' }}>Réponses rapides</Text>
+              <Ionicons name={quickRepliesVisible ? 'chevron-up' : 'chevron-down'} size={15} color={c.primary} />
+              <Pressable onPress={() => router.push('/quick-replies')} style={{ marginLeft: 'auto', paddingHorizontal: 6 }}><Text style={{ color: c.muted, fontSize: 11 }}>Gérer</Text></Pressable>
+            </Pressable>
+            {quickRepliesVisible ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingBottom: 8 }}>{quickReplies.map((reply, index) => <Pressable key={`${index}-${reply}`} onPress={() => { setText(reply); setQuickRepliesVisible(false); }} style={{ backgroundColor: c.accent, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 7, maxWidth: '100%' }}><Text numberOfLines={2} style={{ color: c.primary, fontSize: 12, fontWeight: '600' }}>{reply}</Text></Pressable>)}</View> : null}
+          </View>
         ) : null}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: c.surface, borderTopColor: c.border, borderTopWidth: 1 }}>
           {!editingMessage ? (

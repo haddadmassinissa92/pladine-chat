@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { api, getErrorMessage } from '../../src/api/client';
 import { fetchAllContacts } from '../../src/api/contacts';
 import { conversationPreview } from '../../src/lib/conversationPreview';
-import { Avatar, Card, EmptyState, Field, Heading, Notice, Page } from '../../src/components/ui';
+import { Avatar, Card, EmptyState, Notice, Page } from '../../src/components/ui';
 import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
 
@@ -27,7 +27,6 @@ export default function ChatsScreen() {
   const router = useRouter();
   const [contacts, setContacts] = useState([]);
   const [groups, setGroups] = useState([]);
-  const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -78,11 +77,15 @@ export default function ChatsScreen() {
     };
   }, [refresh, scheduleRefresh, socket]);
 
+  const sortByActivity = (list) => [...list].sort((a, b) =>
+    new Date(b.lastMessage?.createdAt || b.updatedAt || b.createdAt || 0)
+      - new Date(a.lastMessage?.createdAt || a.updatedAt || a.createdAt || 0));
+  const groupItems = sortByActivity(groups.map((item) => ({ ...item, kind: 'group', username: item.name })));
+  const contactItems = sortByActivity(contacts.map((item) => ({ ...item, kind: 'direct' })));
   const items = [
-    ...contacts.map((item) => ({ ...item, kind: 'direct' })),
-    ...groups.map((item) => ({ ...item, kind: 'group', username: item.name })),
-  ].filter((item) => item.username?.toLowerCase().includes(search.trim().toLowerCase()));
-  items.sort((a, b) => new Date(b.lastMessage?.createdAt || b.updatedAt || b.createdAt || 0) - new Date(a.lastMessage?.createdAt || a.updatedAt || a.createdAt || 0));
+    ...(groupItems.length ? [{ kind: 'section', key: 'groups-section', title: 'Groupes' }, ...groupItems] : []),
+    ...(contactItems.length ? [{ kind: 'section', key: 'contacts-section', title: 'Contacts' }, ...contactItems] : []),
+  ];
 
   const openChat = (item) => router.push({
     pathname: '/conversation/[id]',
@@ -91,26 +94,29 @@ export default function ChatsScreen() {
 
   return (
     <Page style={{ paddingTop: 22 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 }}>
-        <View style={{ flex: 1 }}>
-          <Heading eyebrow="PLADICHAT" title={`Bonjour${user?.username ? `, ${user.username}` : ''}`} subtitle="Tes conversations, au même endroit." />
-        </View>
-        <Pressable
-          onPress={() => router.push('/(tabs)/contacts')}
-          accessibilityRole="button"
-          accessibilityLabel="Ajouter un contact"
-          style={{ width: 44, height: 44, borderRadius: 15, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}
-        >
-          <Ionicons name="person-add-outline" size={21} color={c.primary} />
+      <View style={{ alignItems: 'center', justifyContent: 'center', paddingTop: 8, paddingBottom: 16 }}>
+        <Text style={{ color: c.brand, fontSize: 31, fontWeight: '900', letterSpacing: 0.6 }}>PladiChat</Text>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10, paddingHorizontal: 6 }}>
+        <Pressable onPress={() => router.push('/global-search')} accessibilityRole="button" accessibilityLabel="Recherche globale" style={{ flex: 1, height: 44, borderRadius: 14, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="search-outline" size={21} color={c.primary} />
+        </Pressable>
+        <Pressable onPress={() => router.push('/scheduled')} accessibilityRole="button" accessibilityLabel="Messages programmés" style={{ flex: 1, height: 44, borderRadius: 14, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="time-outline" size={21} color={c.primary} />
+        </Pressable>
+        <Pressable onPress={() => router.push('/broadcast')} accessibilityRole="button" accessibilityLabel="Listes de diffusion" style={{ flex: 1, height: 44, borderRadius: 14, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="megaphone-outline" size={21} color={c.primary} />
+        </Pressable>
+        <Pressable onPress={() => router.push('/(tabs)/contacts')} accessibilityRole="button" accessibilityLabel="Ajouter un contact" style={{ flex: 1, height: 44, borderRadius: 14, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="person-add-outline" size={22} color={c.primary} />
         </Pressable>
       </View>
-      <Field value={search} onChangeText={setSearch} placeholder="Rechercher une conversation" returnKeyType="search" />
       <Notice>{error}</Notice>
       {busy ? <ActivityIndicator color={c.primary} style={{ marginTop: 28 }} /> : (
         <FlatList
           data={items}
-          keyExtractor={(item) => `${item.kind}-${item._id}`}
-          contentContainerStyle={{ gap: 10, paddingVertical: 14, flexGrow: 1 }}
+          keyExtractor={(item) => item.kind === 'section' ? item.key : `${item.kind}-${item._id}`}
+          contentContainerStyle={{ gap: 9, paddingVertical: 10, flexGrow: 1 }}
           refreshing={refreshing}
           onRefresh={pullToRefresh}
           ListEmptyComponent={(
@@ -123,6 +129,7 @@ export default function ChatsScreen() {
             </Card>
           )}
           renderItem={({ item }) => {
+            if (item.kind === 'section') return <Text style={{ color: c.primary, fontSize: 17, fontWeight: '800', paddingTop: 8, paddingBottom: 2, paddingHorizontal: 4 }}>{item.title}</Text>;
             const preview = conversationPreview(item.lastMessage);
             const lastActivity = formatConversationTime(item.lastMessage?.createdAt || item.updatedAt || item.createdAt);
             return (

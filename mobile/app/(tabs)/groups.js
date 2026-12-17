@@ -15,6 +15,7 @@ export default function GroupsScreen() {
   const [groups, setGroups] = useState([]);
   const [contacts, setContacts] = useState([]);
   const [invites, setInvites] = useState([]);
+  const [discoverable, setDiscoverable] = useState([]);
   const [selected, setSelected] = useState([]);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(true);
@@ -24,14 +25,16 @@ export default function GroupsScreen() {
   const refresh = useCallback(async () => {
     setError('');
     try {
-      const [groupsRes, contactsList, invitesRes] = await Promise.all([
+      const [groupsRes, contactsList, invitesRes, discoverRes] = await Promise.all([
         api.get('/groups'),
         fetchAllContacts(),
         api.get('/groups/invites/pending'),
+        api.get('/groups/discoverable/list'),
       ]);
       setGroups(groupsRes.data || []);
       setContacts(contactsList);
       setInvites(invitesRes.data.invites || []);
+      setDiscoverable(discoverRes.data || []);
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {
@@ -167,6 +170,24 @@ export default function GroupsScreen() {
           </View>
         ) : null}
 
+        {discoverable.length > 0 ? (
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: c.text, fontWeight: '800', fontSize: 17 }}>Explorer les groupes</Text>
+            {discoverable.map((item) => (
+              <Card key={item._id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Avatar name={item.name} group size={40} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: c.text, fontWeight: '700' }}>{item.name}</Text>
+                  <Text style={{ color: c.muted, fontSize: 12 }}>{item.memberCount} membre(s)</Text>
+                </View>
+                <Pressable disabled={item.requestPending} onPress={() => api.post(`/groups/request-join/${item._id}`).then(refresh).catch((e) => setError(getErrorMessage(e)))} style={{ padding: 8 }}>
+                  <Text style={{ color: item.requestPending ? c.muted : c.primary, fontWeight: '800', fontSize: 12 }}>{item.requestPending ? 'Demande envoyée' : 'Rejoindre'}</Text>
+                </Pressable>
+              </Card>
+            ))}
+          </View>
+        ) : null}
+
         <View style={{ gap: 10 }}>
           <Text style={{ color: c.text, fontWeight: '800', fontSize: 17 }}>Mes groupes</Text>
           {busy ? <ActivityIndicator color={c.primary} style={{ paddingVertical: 16 }} /> : groups.length ? (
@@ -182,6 +203,9 @@ export default function GroupsScreen() {
                   <Text style={{ color: c.text, fontWeight: '700' }}>{item.name}</Text>
                   <Text numberOfLines={1} style={{ color: c.muted, marginTop: 3 }}>{item.lastMessage?.text || 'Aucun message pour le moment'}</Text>
                 </View>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Gérer ${item.name}`} onPress={(event) => { event?.stopPropagation?.(); router.push(`/group/${item._id}`); }} style={{ padding: 7 }}>
+                  <Ionicons name="settings-outline" size={20} color={c.primary} />
+                </Pressable>
                 <Ionicons name="chevron-forward" size={18} color={c.muted} />
               </Card>
             ))
