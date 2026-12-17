@@ -12,7 +12,9 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.pladichat.mobile",
       "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "PladiChat accède à la photothèque pour envoyer des images."
+        "NSPhotoLibraryUsageDescription": "PladiChat accède à la photothèque pour envoyer des images.",
+        "NSMicrophoneUsageDescription": "PladiChat utilise le microphone pour les appels audio et vidéo.",
+        "NSCameraUsageDescription": "PladiChat utilise la caméra pour les appels vidéo."
       }
     },
     "android": {
@@ -24,7 +26,14 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "permissions": [
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.WAKE_LOCK",
+        "android.permission.BLUETOOTH"
       ]
     },
     "updates": {
@@ -53,7 +62,8 @@
         {
           "color": "#4f46e5"
         }
-      ]
+      ],
+      "expo-dev-client"
     ],
     "extra": {
       "router": {

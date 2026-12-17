@@ -70,3 +70,37 @@ Pour iOS, les identifiants APNs et un compte Apple Developer sont également req
 - Les signalements sont enregistrés en attente dans la base de données du backend; aucun écran de modération administrateur n'est encore fourni.
 - Les appels audio/vidéo du site utilisent des API navigateur WebRTC et ne sont pas inclus dans ce client Expo.
 - Le backend stocke encore les messages en clair : le chiffrement de bout en bout n'est pas implémenté et ne doit pas être promis. Le modèle de récupération choisi est une phrase privée, à mettre en œuvre après validation d'une bibliothèque/protocole compatible et maintenu.
+
+
+## Phase 6.2 — appels audio/vidéo natifs
+
+Les appels privés utilisent WebRTC et le signalement Socket.IO déjà présent côté serveur. Les boutons audio/vidéo sont dans l'en-tête des conversations privées. L'écran d'appel fournit mute, caméra et raccrochage ; les appels entrants sont présentés lorsque l'application est au premier plan.
+
+**Important :** `react-native-webrtc` embarque du code natif. Cette version ne fonctionne pas dans Expo Go ; il faut installer les dépendances, générer les projets natifs et lancer une Development Build EAS sur un vrai téléphone. Les appels en arrière-plan avec affichage système (CallKit/Android Telecom), les notifications push d'appel et les appels de groupe ne sont pas inclus dans cette phase. Le backend de signalisation existant est conservé.
+
+Commandes après récupération du projet :
+
+```bash
+npm install
+npx expo prebuild
+npx expo start --dev-client --lan --port 8081
+```
+
+Pour générer une Development Build :
+
+```bash
+npx eas build --profile development --platform android
+# ou
+npx eas build --profile development --platform ios
+```
+
+La combinaison Expo SDK 58 / react-native-webrtc 155 / config plugin 15 doit être vérifiée par une compilation native réelle avant publication : la matrice publique du plugin n'annonce pas encore explicitement SDK 58.
+
+
+## Phase 6.3 intégrée sur la base Phase 6.2 (WebRTC préservé)
+
+Cette archive combine les fichiers de la Phase 6.3 Partie 1 avec la base Phase 6.2 qui contient les appels audio/vidéo natifs WebRTC. Les routes d’appel, la logique de signalisation Socket.IO, les dépendances WebRTC, la configuration Expo et les branchements d’appel dans la conversation sont conservés.
+
+**Expo Go :** peut servir à vérifier les écrans et fonctions compatibles, mais les appels audio/vidéo WebRTC natifs nécessitent une Development Build. Expo Go ne contient pas le module natif WebRTC.
+
+Après remplacement : `npm install`, puis `npx expo start --clear --tunnel`. Pour un client natif : `npx expo prebuild --clean` puis build local/EAS lorsque disponible. Ne supprimez pas `react-native-webrtc`, `expo-dev-client` ou le plugin WebRTC.

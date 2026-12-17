@@ -6,6 +6,8 @@ import * as Notifications from 'expo-notifications';
 import { useAuthStore } from '../src/store/auth';
 import { usePreferencesStore } from '../src/store/preferences';
 import { useTheme } from '../src/theme';
+import { setPendingIncomingCall } from '../src/calls/state';
+import { Alert } from 'react-native';
 
 // Définit le comportement des notifications lorsqu'elles arrivent au premier plan.
 Notifications.setNotificationHandler({
@@ -41,6 +43,26 @@ export default function RootLayout() {
     if (!user && !inAuth && segments[0] !== 'index') router.replace('/(auth)/login');
     if (user && inAuth) router.replace('/(tabs)');
   }, [ready, user, segments, router]);
+
+  // Les appels entrants sont écoutés à la racine, même lorsque l'utilisateur
+  // consulte une autre page de l'application.
+  useEffect(() => {
+    if (!user || !useAuthStore.getState().socket) return;
+    const socket = useAuthStore.getState().socket;
+    const onIncomingCall = (call) => {
+      setPendingIncomingCall(call);
+      Alert.alert(
+        call.callType === 'video' ? 'Appel vidéo entrant' : 'Appel audio entrant',
+        `${call.callerName || 'Un contact'} t’appelle.`,
+        [
+          { text: 'Refuser', style: 'destructive', onPress: () => socket.emit('rejectCall', { to: call.from }) },
+          { text: 'Répondre', onPress: () => router.push({ pathname: '/call/[id]', params: { id: call.from, type: call.callType || 'audio', incoming: '1', name: call.callerName || 'Contact' } }) },
+        ],
+      );
+    };
+    socket.on('incomingCall', onIncomingCall);
+    return () => socket.off('incomingCall', onIncomingCall);
+  }, [user?._id, router]);
 
   // Une notification ouverte mène directement à la conversation qu'elle concerne.
   useEffect(() => {

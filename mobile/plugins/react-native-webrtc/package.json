@@ -1,0 +1,7 @@
+{
+  "name": "@config-plugins/react-native-webrtc",
+  "version": "15.0.0-pladichat.1",
+  "private": true,
+  "main": "app.plugin.js",
+  "description": "Local PladiChat Expo config plugin for react-native-webrtc."
+}

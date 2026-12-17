@@ -757,6 +757,14 @@ export default function ConversationScreen() {
             <Text numberOfLines={1} style={{ color: c.text, fontWeight: '800', fontSize: 16 }}>{title || 'Conversation'}</Text>
             {typing ? <Text style={{ color: c.primary, fontSize: 12, marginTop: 2 }}>{typing}</Text> : null}
           </View>
+          {!isGroup ? <>
+            <Pressable onPress={() => router.push({ pathname: '/call/[id]', params: { id, type: 'audio', name: title || 'Contact' } })} accessibilityRole="button" accessibilityLabel="Appel audio" style={{ padding: 7 }}>
+              <Ionicons name="call-outline" size={21} color={c.primary} />
+            </Pressable>
+            <Pressable onPress={() => router.push({ pathname: '/call/[id]', params: { id, type: 'video', name: title || 'Contact' } })} accessibilityRole="button" accessibilityLabel="Appel vidéo" style={{ padding: 7 }}>
+              <Ionicons name="videocam-outline" size={22} color={c.primary} />
+            </Pressable>
+          </> : null}
           <Pressable onPress={chooseWallpaper} accessibilityRole="button" accessibilityLabel="Changer le fond de conversation" style={{ padding: 7 }}>
             <Ionicons name="color-palette-outline" size={21} color={c.text} />
           </Pressable>
