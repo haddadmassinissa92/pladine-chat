@@ -62,10 +62,7 @@ type Message = {
   pendingApproval?: boolean;
   replyTo?: {
     _id: string;
-    text?: string;
-    image?: string;
-    audio?: string;
-    attachment?: { name?: string; mimeType?: string; kind?: string } | null;
+    text: string;
   } | null;
 };
 
@@ -431,6 +428,23 @@ export default function MessageBubble({
     setShowImagePreview(true);
   };
 
+  const handleAttachmentDownload = async () => {
+    try {
+      const response = await axiosInstance.get(`/messages/download/${msg._id}`, { responseType: "blob" });
+      const blobUrl = URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = msg.attachment?.name || "piece-jointe";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (error) {
+      console.error("Erreur de téléchargement de la pièce jointe:", error);
+      window.alert("Impossible de télécharger ce fichier. Réessaie.");
+    }
+  };
+
   const handleReact = (emoji: string) => {
     reactToMessage(msg._id, emoji);
     closeMessageActions();
@@ -496,19 +510,8 @@ export default function MessageBubble({
             )}
 
             {msg.replyTo && (
-              <div className="text-xs opacity-80 border-l-2 pl-2 mb-2 italic truncate">
-                <span className="font-semibold not-italic">Réponse à · </span>
-                {msg.replyTo.text?.trim() || (
-                  msg.replyTo.attachment?.kind === "video" || msg.replyTo.attachment?.mimeType?.startsWith("video/")
-                    ? "🎥 Vidéo"
-                    : msg.replyTo.audio || msg.replyTo.attachment?.kind === "audio" || msg.replyTo.attachment?.mimeType?.startsWith("audio/")
-                      ? "🎤 Message audio"
-                      : msg.replyTo.image || msg.replyTo.attachment?.kind === "image" || msg.replyTo.attachment?.mimeType?.startsWith("image/")
-                        ? "🖼️ Photo"
-                        : msg.replyTo.attachment
-                          ? `📎 Fichier · ${msg.replyTo.attachment.name || "Pièce jointe"}`
-                          : "Message"
-                )}
+              <div className="text-xs opacity-70 border-l-2 pl-2 mb-1 italic truncate">
+                {msg.replyTo.text}
               </div>
             )}
             {msg.pinnedAt && (
@@ -529,14 +532,17 @@ export default function MessageBubble({
             )}
 
             {msg.attachment?.url && msg.attachment.kind === "video" && (
-              <video controls preload="metadata" src={msg.attachment.url} className="max-w-full max-h-80 rounded-lg mb-1" />
+              <div className="mb-2">
+                <video controls preload="metadata" src={msg.attachment.url} className="max-w-full max-h-80 rounded-lg mb-1" />
+                <button type="button" onClick={handleAttachmentDownload} className="text-xs font-semibold text-accent-600 hover:underline">Télécharger la vidéo ({msg.attachment.name})</button>
+              </div>
             )}
             {msg.attachment?.url && msg.attachment.kind !== "video" && msg.attachment.kind !== "image" && msg.attachment.kind !== "audio" && (
-              <a href={msg.attachment.url} download={msg.attachment.name} target="_blank" rel="noopener noreferrer" className="mb-2 flex max-w-full items-center gap-3 rounded-xl border border-zinc-300 dark:border-zinc-600 px-3 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+              <button type="button" onClick={handleAttachmentDownload} className="mb-2 flex max-w-full items-center gap-3 rounded-xl border border-zinc-300 dark:border-zinc-600 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800">
                 <span className="text-xl">📎</span>
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{msg.attachment.name || "Pièce jointe"}</span><span className="block text-xs opacity-60">{msg.attachment.mimeType || "Fichier"} · {((msg.attachment.size || 0) / 1024 / 1024).toFixed(2)} Mo</span></span>
-                <span className="text-xs font-semibold">Télécharger</span>
-              </a>
+                <span className="shrink-0 text-xs font-semibold">Télécharger</span>
+              </button>
             )}
             {msg.audio && (
               <div className="flex items-center gap-1.5 mb-1">

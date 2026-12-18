@@ -33,7 +33,8 @@ const {
     scheduleMessage,
     getScheduledMessages,
     cancelScheduledMessage,
-    getLinkPreview
+    getLinkPreview,
+    downloadAttachment
 } = require('../controllers/message.controller');
 
 // Limiteur anti-spam sur l'envoi de messages : 30 messages maximum par minute
@@ -100,7 +101,7 @@ const sendMessageValidation = [
     .isMongoId()
     .withMessage('Destinataire invalide.'),
   body('text').custom((value, { req }) => {
-    if (!value?.trim() && !req.file && !req.body.forwardedImageMessageId && !req.body.forwardedAudioMessageId) {
+    if (!value?.trim() && !req.file && !req.documentFile && !req.body.forwardedImageMessageId && !req.body.forwardedAudioMessageId && !req.body.forwardedAttachmentMessageId) {
       throw new Error('Un message doit contenir du texte ou une pièce jointe.');
     }
     return true;
@@ -147,6 +148,7 @@ const scheduleValidation = [
 // Enregistrement des points d'accès sécurisés encadrant 
 // le cycle de vie complet, l'interactivité et l'état des messages échangés
 router.get('/link-preview', protect, linkPreviewLimiter, getLinkPreview);
+router.get('/download/:id', protect, messageIdValidation, validate, downloadAttachment);
 router.get('/:id', protect, conversationValidation, validate, getMessages);
 router.get('/around-date/:id', protect, conversationValidation, validate, getMessagesAroundDate);
 router.get('/search/:id', protect, conversationValidation, validate, searchMessages);//
@@ -156,7 +158,7 @@ router.post(
   '/send/:id',
   protect,
   sendMessageLimiter,
-  upload.fields([{ name: 'file', maxCount: 1 }, { name: 'image', maxCount: 1 }]),
+  upload,
   upload.validate,
   sendMessageValidation,
   validate,

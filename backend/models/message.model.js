@@ -43,14 +43,14 @@ const messageSchema = new mongoose.Schema(
       default: "",
     },
 
-    // Pièce jointe générique (documents, vidéos et nouveaux formats).
-    // Les champs image/audio historiques restent présents pour compatibilité.
+    // Métadonnées d'une pièce jointe non-image (documents et vidéos).
     attachment: {
-      url: { type: String, default: '' },
-      name: { type: String, default: '' },
-      mimeType: { type: String, default: '' },
+      url: { type: String, default: "" },
+      name: { type: String, default: "" },
+      mimeType: { type: String, default: "" },
       size: { type: Number, default: 0 },
-      kind: { type: String, enum: ['image', 'audio', 'video', 'file', ''], default: '' },
+      kind: { type: String, enum: ["document", "video"], default: "document" },
+      resourceType: { type: String, enum: ["raw", "video"], default: "raw" },
     },
 
     // État d'avancement de la distribution du message.

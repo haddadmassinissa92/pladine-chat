@@ -17,6 +17,8 @@ export default function MessageInput() {
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const isSendingRef = useRef(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [attachmentPreviewUrl, setAttachmentPreviewUrl] = useState<string | null>(null);
+  const [attachmentTextPreview, setAttachmentTextPreview] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
 
   // Aperçu de lien en direct, pendant la frappe (avant même l'envoi) :
@@ -186,6 +188,23 @@ export default function MessageInput() {
     }
   };
 
+  useEffect(() => {
+    if (!attachmentFile) {
+      setAttachmentPreviewUrl(null);
+      setAttachmentTextPreview(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(attachmentFile);
+    setAttachmentPreviewUrl(objectUrl);
+    setAttachmentTextPreview(null);
+    const extension = attachmentFile.name.split(".").pop()?.toLowerCase();
+    let cancelled = false;
+    if (["txt", "csv", "json", "rtf"].includes(extension || "")) {
+      attachmentFile.text().then((content) => { if (!cancelled) setAttachmentTextPreview(content.slice(0, 12000)); }).catch(() => { if (!cancelled) setAttachmentTextPreview("Aperçu du contenu indisponible."); });
+    }
+    return () => { cancelled = true; URL.revokeObjectURL(objectUrl); };
+  }, [attachmentFile]);
+
   const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -198,10 +217,10 @@ export default function MessageInput() {
       "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-      "application/zip", "application/x-zip-compressed", "application/x-rar-compressed", "application/vnd.rar", "application/x-7z-compressed",
+      "application/zip", "application/x-zip-compressed", "application/x-rar-compressed", "application/vnd.rar", "application/x-7z-compressed", "application/rtf", "text/rtf", "application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet", "application/vnd.oasis.opendocument.presentation",
       "text/plain", "text/csv", "application/json", "application/octet-stream",
     ]);
-    const allowedExtensions = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|zip|rar|7z|txt|csv|json|mp4|webm|mov|ogv|mkv|mp3|m4a|wav|ogg)$/i;
+    const allowedExtensions = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|zip|rar|7z|txt|csv|json|rtf|odt|ods|odp|mp4|webm|mov|ogv|mkv|mp3|m4a|wav|ogg)$/i;
     if (!allowedTypes.has(mime) && !allowedExtensions.test(file.name)) {
       window.alert("Ce type de fichier n'est pas pris en charge. Formats courants : PDF, Word, Excel, PowerPoint, ZIP/RAR, TXT, vidéos et images.");
       e.target.value = "";
@@ -454,12 +473,27 @@ export default function MessageInput() {
       )}
 
       {attachmentFile && (
-        <div className="mx-3 my-2 flex items-center gap-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium truncate">📎 {attachmentFile.name}</p>
-            <p className="text-xs text-zinc-500">{(attachmentFile.size / 1024 / 1024).toFixed(2)} Mo · {attachmentFile.type || "Fichier"}</p>
+        <div className="mx-3 my-2 overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800">
+          <div className="flex items-center gap-3 px-3 py-2">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent-100 dark:bg-accent-900/40 text-xl">{attachmentFile.type === "application/pdf" || attachmentFile.name.toLowerCase().endsWith(".pdf") ? "📕" : attachmentFile.type.startsWith("video/") ? "🎬" : "📎"}</div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{attachmentFile.name}</p>
+              <p className="text-xs text-zinc-500">{(attachmentFile.size / 1024 / 1024).toFixed(2)} Mo · {attachmentFile.type || "Format non spécifié"}</p>
+            </div>
+            <button type="button" onClick={removeImage} aria-label="Retirer la pièce jointe" className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700"><X size={16}/></button>
           </div>
-          <button type="button" onClick={removeImage} aria-label="Retirer la pièce jointe" className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700"><X size={16}/></button>
+          {attachmentPreviewUrl && (attachmentFile.type === "application/pdf" || attachmentFile.name.toLowerCase().endsWith(".pdf")) && (
+            <iframe title={`Aperçu de ${attachmentFile.name}`} src={attachmentPreviewUrl} className="h-64 w-full border-t border-zinc-200 dark:border-zinc-700 bg-white" />
+          )}
+          {attachmentPreviewUrl && attachmentFile.type.startsWith("video/") && (
+            <video controls preload="metadata" src={attachmentPreviewUrl} className="max-h-64 w-full border-t border-zinc-200 dark:border-zinc-700" />
+          )}
+          {attachmentTextPreview !== null && (
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words border-t border-zinc-200 dark:border-zinc-700 p-3 text-xs">{attachmentTextPreview || "Fichier texte vide."}</pre>
+          )}
+          {!attachmentPreviewUrl || (attachmentFile.type !== "application/pdf" && !attachmentFile.name.toLowerCase().endsWith(".pdf") && !attachmentFile.type.startsWith("video/") && attachmentTextPreview === null) ? (
+            <p className="border-t border-zinc-200 dark:border-zinc-700 px-3 py-2 text-xs text-zinc-500">Le fichier est prêt à être envoyé. Son format original sera conservé.</p>
+          ) : null}
         </div>
       )}
 
@@ -538,7 +572,7 @@ export default function MessageInput() {
 
           <input
             type="file"
-            accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.txt,.csv,.json,.odt,.ods,.odp"
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.txt,.csv,.json,.rtf,.odt,.ods,.odp"
             ref={fileInputRef}
             onChange={handleImageSelect}
             className="hidden"
