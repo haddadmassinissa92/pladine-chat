@@ -38,6 +38,7 @@ export default function MessageInput() {
   const [isScheduling, setIsScheduling] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachmentPreviewUrlRef = useRef<string | null>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
 
@@ -188,22 +189,16 @@ export default function MessageInput() {
     }
   };
 
+  // Libère l'URL locale de l'aperçu lorsque le composant est démonté.
+  // La création de l'aperçu est effectuée directement lors de la sélection du fichier.
   useEffect(() => {
-    if (!attachmentFile) {
-      setAttachmentPreviewUrl(null);
-      setAttachmentTextPreview(null);
-      return;
-    }
-    const objectUrl = URL.createObjectURL(attachmentFile);
-    setAttachmentPreviewUrl(objectUrl);
-    setAttachmentTextPreview(null);
-    const extension = attachmentFile.name.split(".").pop()?.toLowerCase();
-    let cancelled = false;
-    if (["txt", "csv", "json", "rtf"].includes(extension || "")) {
-      attachmentFile.text().then((content) => { if (!cancelled) setAttachmentTextPreview(content.slice(0, 12000)); }).catch(() => { if (!cancelled) setAttachmentTextPreview("Aperçu du contenu indisponible."); });
-    }
-    return () => { cancelled = true; URL.revokeObjectURL(objectUrl); };
-  }, [attachmentFile]);
+    return () => {
+      if (attachmentPreviewUrlRef.current) {
+        URL.revokeObjectURL(attachmentPreviewUrlRef.current);
+        attachmentPreviewUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -232,13 +227,35 @@ export default function MessageInput() {
       return;
     }
     if (!allowedImageTypes.has(mime)) {
+      // Libère l'aperçu précédent avant de créer celui du nouveau fichier.
+      if (attachmentPreviewUrlRef.current) {
+        URL.revokeObjectURL(attachmentPreviewUrlRef.current);
+      }
+
+      const objectUrl = URL.createObjectURL(file);
+      attachmentPreviewUrlRef.current = objectUrl;
+      setAttachmentPreviewUrl(objectUrl);
+      setAttachmentTextPreview(null);
       setAttachmentFile(file);
       setImageFile(null);
       setImagePreview(null);
+
+      const extension = file.name.split(".").pop()?.toLowerCase();
+      if (["txt", "csv", "json", "rtf"].includes(extension || "")) {
+        file.text()
+          .then((content) => setAttachmentTextPreview(content.slice(0, 12000)))
+          .catch(() => setAttachmentTextPreview("Aperçu du contenu indisponible."));
+      }
       return;
     }
     try {
       const compressedFile = await imageCompression(file, { maxSizeMB: 0.5, maxWidthOrHeight: 1280, useWebWorker: true });
+      if (attachmentPreviewUrlRef.current) {
+        URL.revokeObjectURL(attachmentPreviewUrlRef.current);
+        attachmentPreviewUrlRef.current = null;
+      }
+      setAttachmentPreviewUrl(null);
+      setAttachmentTextPreview(null);
       setImageFile(compressedFile);
       setAttachmentFile(null);
       setImagePreview(URL.createObjectURL(compressedFile));
@@ -309,6 +326,12 @@ export default function MessageInput() {
   };
 
   const removeImage = () => {
+    if (attachmentPreviewUrlRef.current) {
+      URL.revokeObjectURL(attachmentPreviewUrlRef.current);
+      attachmentPreviewUrlRef.current = null;
+    }
+    setAttachmentPreviewUrl(null);
+    setAttachmentTextPreview(null);
     setImageFile(null);
     setAttachmentFile(null);
     setImagePreview(null);
