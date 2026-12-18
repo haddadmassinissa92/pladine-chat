@@ -43,6 +43,7 @@ type Message = {
   text: string;
   image: string;
   audio: string;
+  attachment?: { url: string; name: string; mimeType: string; size: number; kind: string } | null;
   status: string;
   readAt?: string | null;
   readBy?: string[];
@@ -513,6 +514,16 @@ export default function MessageBubble({
               />
             )}
 
+            {msg.attachment?.url && msg.attachment.kind === "video" && (
+              <video controls preload="metadata" src={msg.attachment.url} className="max-w-full max-h-80 rounded-lg mb-1" />
+            )}
+            {msg.attachment?.url && msg.attachment.kind !== "video" && msg.attachment.kind !== "image" && msg.attachment.kind !== "audio" && (
+              <a href={msg.attachment.url} download={msg.attachment.name} target="_blank" rel="noopener noreferrer" className="mb-2 flex max-w-full items-center gap-3 rounded-xl border border-zinc-300 dark:border-zinc-600 px-3 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+                <span className="text-xl">📎</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{msg.attachment.name || "Pièce jointe"}</span><span className="block text-xs opacity-60">{msg.attachment.mimeType || "Fichier"} · {((msg.attachment.size || 0) / 1024 / 1024).toFixed(2)} Mo</span></span>
+                <span className="text-xs font-semibold">Télécharger</span>
+              </a>
+            )}
             {msg.audio && (
               <div className="flex items-center gap-1.5 mb-1">
                 <audio

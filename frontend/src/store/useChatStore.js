@@ -293,6 +293,7 @@ export const useChatStore = create((set, get) => ({
       if (data.text) formData.append("text", data.text);
       if (data.image) formData.append("image", data.image);
       if (data.audio) formData.append("image", data.audio);
+      if (data.attachment) formData.append("file", data.attachment, data.attachment.name);
       if (replyToId) formData.append("replyTo", replyToId);
       if (selectedGroup) formData.append("groupId", selectedGroup._id);
 

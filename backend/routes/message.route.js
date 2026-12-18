@@ -156,7 +156,7 @@ router.post(
   '/send/:id',
   protect,
   sendMessageLimiter,
-  upload.single('image'),
+  upload.fields([{ name: 'file', maxCount: 1 }, { name: 'image', maxCount: 1 }]),
   upload.validate,
   sendMessageValidation,
   validate,

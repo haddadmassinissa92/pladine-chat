@@ -500,24 +500,33 @@ exports.sendMessage = async (req, res) => {
 
     let imageUrl = "";
     let audioUrl = "";
+    let attachment = null;
 
     if (req.file) {
       const fileType = cleanMimeType(req.file.mimetype);
-      const base64File = `data:${fileType};base64,${req.file.buffer.toString("base64")}`;
-
-      if (fileType.startsWith("audio/")) {
-        const uploadResponse = await cloudinary.uploader.upload(base64File, {
-          folder: "chat-app",
-          resource_type: "video",
-          timeout: 60000,
-        });
-        uploadedMedia = { publicId: uploadResponse.public_id, resourceType: "video" };
-        audioUrl = uploadResponse.secure_url;
-      } else {
-        const uploadResponse = await uploadWithRetry(base64File);
-        uploadedMedia = { publicId: uploadResponse.public_id, resourceType: "image" };
-        imageUrl = uploadResponse.secure_url;
-      }
+      const safeName = String(req.file.originalname || "piece-jointe")
+        .replace(/[\\/]/g, "_").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 180) || "piece-jointe";
+      const kind = fileType.startsWith("image/") ? "image"
+        : fileType.startsWith("audio/") ? "audio"
+        : fileType.startsWith("video/") ? "video" : "file";
+      const resourceType = kind === "image" ? "image" : kind === "audio" || kind === "video" ? "video" : "raw";
+      const uploadResponse = await new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream({
+          folder: "chat-app", resource_type: resourceType, timeout: 120000,
+          use_filename: false, unique_filename: true,
+        }, (error, result) => error ? reject(error) : resolve(result));
+        stream.end(req.file.buffer);
+      });
+      uploadedMedia = { publicId: uploadResponse.public_id, resourceType };
+      attachment = {
+        url: uploadResponse.secure_url,
+        name: safeName,
+        mimeType: fileType,
+        size: req.file.size,
+        kind,
+      };
+      if (kind === "image") imageUrl = uploadResponse.secure_url;
+      if (kind === "audio") audioUrl = uploadResponse.secure_url;
     } else {
       // Transfert d'un message existant : l'image/l'audio est déjà hébergé
       // sur Cloudinary, pas besoin de re-télécharger le fichier, on réutilise
@@ -533,7 +542,7 @@ exports.sendMessage = async (req, res) => {
       }
     }
 
-    if (!text?.trim() && !imageUrl && !audioUrl) {
+    if (!text?.trim() && !imageUrl && !audioUrl && !attachment?.url) {
       return res.status(400).json({ message: "Un message doit contenir du texte ou une pièce jointe valide." });
     }
 
@@ -551,6 +560,7 @@ exports.sendMessage = async (req, res) => {
       text,
       image: imageUrl,
       audio: audioUrl,
+      attachment,
       replyTo: replyTo || null,
       pendingApproval: isPendingApproval,
       expiresAt,

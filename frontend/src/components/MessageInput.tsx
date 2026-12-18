@@ -14,6 +14,8 @@ export default function MessageInput() {
   // etats pour la gestion des messages, les images, la saisie et l'envoi
   const [text, setText] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const isSendingRef = useRef(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
 
@@ -187,34 +189,42 @@ export default function MessageInput() {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const mime = file.type.toLowerCase().split(";")[0];
     const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"]);
-    if (!allowedImageTypes.has(file.type.toLowerCase())) {
-      window.alert("Format d'image non pris en charge.");
+    const allowedTypes = new Set([
+      ...allowedImageTypes, "audio/webm", "audio/ogg", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/wav", "audio/x-wav",
+      "video/mp4", "video/webm", "video/quicktime", "video/ogg", "video/x-matroska",
+      "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "application/zip", "application/x-zip-compressed", "application/x-rar-compressed", "application/vnd.rar", "application/x-7z-compressed",
+      "text/plain", "text/csv", "application/json", "application/octet-stream",
+    ]);
+    const allowedExtensions = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|zip|rar|7z|txt|csv|json|mp4|webm|mov|ogv|mkv|mp3|m4a|wav|ogg)$/i;
+    if (!allowedTypes.has(mime) && !allowedExtensions.test(file.name)) {
+      window.alert("Ce type de fichier n'est pas pris en charge. Formats courants : PDF, Word, Excel, PowerPoint, ZIP/RAR, TXT, vidéos et images.");
       e.target.value = "";
       return;
     }
-    if (file.size > 12 * 1024 * 1024) {
-      window.alert("L'image ne doit pas dépasser 12 Mo avant compression.");
+    if (file.size > 25 * 1024 * 1024) {
+      window.alert("Le fichier ne doit pas dépasser 25 Mo.");
       e.target.value = "";
       return;
     }
-
+    if (!allowedImageTypes.has(mime)) {
+      setAttachmentFile(file);
+      setImageFile(null);
+      setImagePreview(null);
+      return;
+    }
     try {
-      const compressedFile = await imageCompression(file, {
-        maxSizeMB: 0.5,
-        maxWidthOrHeight: 1280,
-        useWebWorker: true,
-      });
-
+      const compressedFile = await imageCompression(file, { maxSizeMB: 0.5, maxWidthOrHeight: 1280, useWebWorker: true });
       setImageFile(compressedFile);
-      console.log(
-        "Taille après compression:",
-        (compressedFile.size / 1024).toFixed(0),
-        "Ko",
-      );
+      setAttachmentFile(null);
       setImagePreview(URL.createObjectURL(compressedFile));
     } catch (error) {
       console.error("Erreur de compression:", error);
+      window.alert("Impossible de préparer cette image pour l'envoi.");
     }
   };
 
@@ -280,6 +290,7 @@ export default function MessageInput() {
 
   const removeImage = () => {
     setImageFile(null);
+    setAttachmentFile(null);
     setImagePreview(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
@@ -306,7 +317,8 @@ export default function MessageInput() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!text.trim() && !imageFile && !audioBlob) return;
+    if (isSendingRef.current || (!text.trim() && !imageFile && !attachmentFile && !audioBlob)) return;
+    isSendingRef.current = true;
 
     if (socket && selectedUser) {
       socket.emit("stopTyping", {
@@ -321,6 +333,7 @@ export default function MessageInput() {
     const result = await sendMessage({
       text,
       image: imageFile,
+      attachment: attachmentFile,
       audio: audioBlob,
       replyTo: replySnapshot,
     });
@@ -373,6 +386,7 @@ export default function MessageInput() {
             {replyingTo.text}
           </div>
           <button
+            type="button"
             onClick={() => setReplyingTo(null)}
             className="ml-2 w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200 dark:hover:text-zinc-200 dark:hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Annuler la réponse"
@@ -430,6 +444,16 @@ export default function MessageInput() {
         </div>
       )}
 
+      {attachmentFile && (
+        <div className="mx-3 my-2 flex items-center gap-3 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium truncate">📎 {attachmentFile.name}</p>
+            <p className="text-xs text-zinc-500">{(attachmentFile.size / 1024 / 1024).toFixed(2)} Mo · {attachmentFile.type || "Fichier"}</p>
+          </div>
+          <button type="button" onClick={removeImage} aria-label="Retirer la pièce jointe" className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700"><X size={16}/></button>
+        </div>
+      )}
+
       {imagePreview && (
         <div className="p-3">
           <div className="relative bg-zinc-100 dark:bg-zinc-800 rounded-xl overflow-hidden">
@@ -478,7 +502,7 @@ export default function MessageInput() {
         <div className="flex-1 min-w-0 flex items-center gap-1 sm:gap-2 border border-zinc-300 dark:border-zinc-700 rounded-full px-2 sm:px-3 py-1.5 sm:py-2 bg-white/70 dark:bg-zinc-900/60 focus-within:border-accent-600 focus-within:ring-2 focus-within:ring-accent-600/15 transition-colors">
           <input
             type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+            accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.txt,.csv,.json"
             ref={fileInputRef}
             onChange={handleImageSelect}
             className="hidden"
@@ -487,7 +511,7 @@ export default function MessageInput() {
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
-            aria-label="Ajouter une image"
+            aria-label="Ajouter un fichier, une image ou une vidéo"
           >
             <ImageIcon size={22} strokeWidth={2} />
           </button>
@@ -528,7 +552,7 @@ export default function MessageInput() {
           <button
             type="button"
             onClick={() => setShowScheduleModal(true)}
-            disabled={!text.trim() || !!imageFile || !!audioBlob}
+            disabled={!text.trim() || !!imageFile || !!attachmentFile || !!audioBlob}
             className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors disabled:opacity-30 disabled:hover:text-zinc-500 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Programmer l'envoi"
             title="Programmer l'envoi (texte uniquement)"
@@ -539,7 +563,7 @@ export default function MessageInput() {
 
         <button
           type="submit"
-          disabled={isSending}
+          disabled={isSending || (!text.trim() && !imageFile && !attachmentFile && !audioBlob)}
           aria-label="Envoyer"
           className="bg-accent-600 text-white rounded-full w-11 h-11 flex items-center justify-center hover:bg-accent-700 hover:shadow-md hover:shadow-accent-600/20 active:scale-95 transition-all disabled:opacity-50 disabled:hover:shadow-none shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950"
         >
