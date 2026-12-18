@@ -502,7 +502,7 @@ export default function MessageInput() {
 
       <div className="relative p-2 sm:p-3 flex items-end gap-2">
         <div className="flex-1 min-w-0 flex items-center gap-1 sm:gap-2 border border-zinc-300 dark:border-zinc-700 rounded-full px-2 sm:px-3 py-1.5 sm:py-2 bg-white/70 dark:bg-zinc-900/60 focus-within:border-accent-600 focus-within:ring-2 focus-within:ring-accent-600/15 transition-colors">
-          {/* Sélecteur habituel : photos et vidéos uniquement */}
+          {/* Sélecteur média : conserve l'icône photo à sa place habituelle, pour photos et vidéos. */}
           <input
             type="file"
             accept="image/*,video/*"
@@ -515,27 +515,9 @@ export default function MessageInput() {
             onClick={() => fileInputRef.current?.click()}
             className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Ajouter une photo ou une vidéo"
-            title="Photo ou vidéo"
+            title="Photos et vidéos"
           >
             <ImageIcon size={22} strokeWidth={2} />
-          </button>
-
-          {/* Sélecteur séparé : documents et autres fichiers, sans photos/vidéos */}
-          <input
-            type="file"
-            accept="audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.txt,.csv,.json,.odt,.ods,.rtf,.apk"
-            ref={documentInputRef}
-            onChange={handleImageSelect}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => documentInputRef.current?.click()}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
-            aria-label="Joindre un document ou un autre fichier"
-            title="Documents et autres fichiers"
-          >
-            <Paperclip size={21} strokeWidth={2} className="rotate-45" />
           </button>
 
           <input
@@ -548,6 +530,24 @@ export default function MessageInput() {
             className="flex-1 min-w-0 bg-transparent !border-0 !outline-none !ring-0 !shadow-none focus:!border-0 focus:!outline-none focus:!ring-0 focus-visible:!outline-none focus-visible:!ring-0 text-sm placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
             style={{ border: "none", outline: "none", boxShadow: "none" }}
           />
+
+          {/* Trombone vertical côté emojis et micro : documents et autres fichiers uniquement. */}
+          <input
+            type="file"
+            accept="audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.txt,.csv,.json,.mp3,.m4a,.wav,.ogg"
+            ref={documentInputRef}
+            onChange={handleImageSelect}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => documentInputRef.current?.click()}
+            className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
+            aria-label="Joindre un document ou un autre fichier"
+            title="Documents et autres fichiers"
+          >
+            <Paperclip size={22} strokeWidth={2} />
+          </button>
 
           <button
             type="button"
