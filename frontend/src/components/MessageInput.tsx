@@ -550,7 +550,7 @@ export default function MessageInput() {
             aria-label="Joindre un document ou un autre fichier"
             title="Joindre un document ou un autre fichier"
           >
-            <Paperclip size={22} strokeWidth={2} className="-rotate-45" />
+            <Paperclip size={22} strokeWidth={2} className="rotate-45" />
           </button>
 
           <button
