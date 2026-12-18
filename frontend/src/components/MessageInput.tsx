@@ -373,9 +373,7 @@ export default function MessageInput() {
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 
     setIsSending(true);
-    // Capture explicitement l'identifiant du message cité avant l'envoi.
-    // Cela évite de perdre la référence si le store est mis à jour pendant
-    // l'envoi ou si l'objet message contient une forme différente.
+    // Capture l'identifiant exact du message cité avant l'envoi asynchrone.
     const replySnapshot = replyingTo
       ? (replyingTo._id || replyingTo.id || replyingTo.messageId || null)
       : null;

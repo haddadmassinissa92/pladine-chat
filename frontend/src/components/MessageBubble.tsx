@@ -43,6 +43,7 @@ type Message = {
   text: string;
   image: string;
   audio: string;
+  attachment?: { url: string; name: string; mimeType: string; size: number; kind: string } | null;
   status: string;
   readAt?: string | null;
   readBy?: string[];
@@ -64,7 +65,7 @@ type Message = {
     text?: string;
     image?: string;
     audio?: string;
-    attachment?: { name?: string; kind?: string } | null;
+    attachment?: { name?: string; kind?: string; mimeType?: string } | null;
   } | null;
 };
 
@@ -430,6 +431,23 @@ export default function MessageBubble({
     setShowImagePreview(true);
   };
 
+  const handleAttachmentDownload = async () => {
+    try {
+      const response = await axiosInstance.get(`/messages/download/${msg._id}`, { responseType: "blob" });
+      const blobUrl = URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = msg.attachment?.name || "piece-jointe";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (error) {
+      console.error("Erreur de téléchargement de la pièce jointe:", error);
+      window.alert("Impossible de télécharger ce fichier. Réessaie.");
+    }
+  };
+
   const handleReact = (emoji: string) => {
     reactToMessage(msg._id, emoji);
     closeMessageActions();
@@ -516,6 +534,19 @@ export default function MessageBubble({
               />
             )}
 
+            {msg.attachment?.url && msg.attachment.kind === "video" && (
+              <div className="mb-2">
+                <video controls preload="metadata" src={msg.attachment.url} className="max-w-full max-h-80 rounded-lg mb-1" />
+                <button type="button" onClick={handleAttachmentDownload} className="text-xs font-semibold text-accent-600 hover:underline">Télécharger la vidéo ({msg.attachment.name})</button>
+              </div>
+            )}
+            {msg.attachment?.url && msg.attachment.kind !== "video" && msg.attachment.kind !== "image" && msg.attachment.kind !== "audio" && (
+              <button type="button" onClick={handleAttachmentDownload} className="mb-2 flex max-w-full items-center gap-3 rounded-xl border border-zinc-300 dark:border-zinc-600 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800">
+                <span className="text-xl">📎</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{msg.attachment.name || "Pièce jointe"}</span><span className="block text-xs opacity-60">{msg.attachment.mimeType || "Fichier"} · {((msg.attachment.size || 0) / 1024 / 1024).toFixed(2)} Mo</span></span>
+                <span className="shrink-0 text-xs font-semibold">Télécharger</span>
+              </button>
+            )}
             {msg.audio && (
               <div className="flex items-center gap-1.5 mb-1">
                 <audio
