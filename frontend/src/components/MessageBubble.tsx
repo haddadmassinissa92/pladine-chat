@@ -62,7 +62,10 @@ type Message = {
   pendingApproval?: boolean;
   replyTo?: {
     _id: string;
-    text: string;
+    text?: string;
+    image?: string;
+    audio?: string;
+    attachment?: { name?: string; mimeType?: string; kind?: string } | null;
   } | null;
 };
 
@@ -493,8 +496,19 @@ export default function MessageBubble({
             )}
 
             {msg.replyTo && (
-              <div className="text-xs opacity-70 border-l-2 pl-2 mb-1 italic truncate">
-                {msg.replyTo.text}
+              <div className="text-xs opacity-80 border-l-2 pl-2 mb-2 italic truncate">
+                <span className="font-semibold not-italic">Réponse à · </span>
+                {msg.replyTo.text?.trim() || (
+                  msg.replyTo.attachment?.kind === "video" || msg.replyTo.attachment?.mimeType?.startsWith("video/")
+                    ? "🎥 Vidéo"
+                    : msg.replyTo.audio || msg.replyTo.attachment?.kind === "audio" || msg.replyTo.attachment?.mimeType?.startsWith("audio/")
+                      ? "🎤 Message audio"
+                      : msg.replyTo.image || msg.replyTo.attachment?.kind === "image" || msg.replyTo.attachment?.mimeType?.startsWith("image/")
+                        ? "🖼️ Photo"
+                        : msg.replyTo.attachment
+                          ? `📎 Fichier · ${msg.replyTo.attachment.name || "Pièce jointe"}`
+                          : "Message"
+                )}
               </div>
             )}
             {msg.pinnedAt && (

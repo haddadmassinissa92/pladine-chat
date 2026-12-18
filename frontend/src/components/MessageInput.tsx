@@ -6,9 +6,17 @@ import { useChatStore } from "@/store/useChatStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import imageCompression from "browser-image-compression";
 import Image from "next/image";
-import { Image as ImageIcon, Mic, X, SendHorizontal, Smile, Clock } from "lucide-react";
+import { Paperclip, Mic, X, SendHorizontal, Smile, Clock } from "lucide-react";
 import EmojiPicker from "./EmojiPicker";
 import { getDraft, saveDraft, clearDraft } from "@/lib/drafts";
+
+function getReplyAttachmentLabel(message: { text?: string; image?: string; audio?: string; attachment?: { kind?: string; mimeType?: string; name?: string } | null } | null) {
+  if (message?.attachment?.kind === "video" || message?.attachment?.mimeType?.startsWith("video/")) return "🎥 Vidéo";
+  if (message?.attachment?.kind === "audio" || message?.audio || message?.attachment?.mimeType?.startsWith("audio/")) return "🎤 Message audio";
+  if (message?.image || message?.attachment?.kind === "image" || message?.attachment?.mimeType?.startsWith("image/")) return "🖼️ Photo";
+  if (message?.attachment) return `📎 Fichier · ${message.attachment.name || "Pièce jointe"}`;
+  return "Message";
+}
 
 export default function MessageInput() {
   // etats pour la gestion des messages, les images, la saisie et l'envoi
@@ -330,14 +338,24 @@ export default function MessageInput() {
 
     setIsSending(true);
     const replySnapshot = replyingTo;
-    const result = await sendMessage({
-      text,
-      image: imageFile,
-      attachment: attachmentFile,
-      audio: audioBlob,
-      replyTo: replySnapshot,
-    });
-    setIsSending(false);
+    let result: { success: boolean; message?: string };
+    try {
+      result = await sendMessage({
+        text,
+        image: imageFile,
+        attachment: attachmentFile,
+        audio: audioBlob,
+        replyTo: replySnapshot,
+      });
+    } catch (error) {
+      console.error("Erreur inattendue pendant l'envoi :", error);
+      result = { success: false, message: "Une erreur est survenue pendant l'envoi." };
+    } finally {
+      // Toujours libérer le verrou, même si l'envoi échoue : sinon aucun
+      // message suivant ne peut partir avant de recharger la page.
+      isSendingRef.current = false;
+      setIsSending(false);
+    }
 
     // En cas d'échec, conserve le texte, les pièces jointes et le contexte
     // de réponse afin que l'utilisateur puisse réessayer sans tout refaire.
@@ -383,7 +401,7 @@ export default function MessageInput() {
         <div className="mx-3 mt-2 px-3 py-2 flex items-center justify-between gap-2 rounded-xl border-l-2 border-accent-600 bg-accent-50/70 dark:bg-accent-950/30 text-sm">
           <div className="min-w-0 truncate">
             <span className="text-zinc-400">Réponse à : </span>
-            {replyingTo.text}
+            <span className="font-medium">{replyingTo.text?.trim() || getReplyAttachmentLabel(replyingTo)}</span>
           </div>
           <button
             type="button"
@@ -511,9 +529,9 @@ export default function MessageInput() {
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
-            aria-label="Ajouter un fichier, une image ou une vidéo"
+            aria-label="Joindre un fichier, une photo, une vidéo ou un audio"
           >
-            <ImageIcon size={22} strokeWidth={2} />
+            <Paperclip size={22} strokeWidth={2} />
           </button>
 
           <input
