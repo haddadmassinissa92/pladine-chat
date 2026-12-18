@@ -6,7 +6,7 @@ import { useChatStore } from "@/store/useChatStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import imageCompression from "browser-image-compression";
 import Image from "next/image";
-import { Image as ImageIcon, Paperclip, Mic, X, SendHorizontal, Smile, Clock } from "lucide-react";
+import { Image as ImageIcon, Mic, X, SendHorizontal, Smile, Clock } from "lucide-react";
 import EmojiPicker from "./EmojiPicker";
 import { getDraft, saveDraft, clearDraft } from "@/lib/drafts";
 
@@ -550,7 +550,19 @@ export default function MessageInput() {
             aria-label="Joindre un document ou un autre fichier"
             title="Joindre un document ou un autre fichier"
           >
-            <Paperclip size={22} strokeWidth={2} className="rotate-45" />
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M16 6.5v11a4.5 4.5 0 0 1-9 0V5a3.5 3.5 0 0 1 7 0v11.5a2 2 0 0 1-4 0V7.5" />
+            </svg>
           </button>
 
           <button
