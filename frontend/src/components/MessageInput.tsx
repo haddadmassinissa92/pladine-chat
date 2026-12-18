@@ -6,17 +6,9 @@ import { useChatStore } from "@/store/useChatStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import imageCompression from "browser-image-compression";
 import Image from "next/image";
-import { Paperclip, Mic, X, SendHorizontal, Smile, Clock } from "lucide-react";
+import { Image as ImageIcon, Paperclip, Mic, X, SendHorizontal, Smile, Clock } from "lucide-react";
 import EmojiPicker from "./EmojiPicker";
 import { getDraft, saveDraft, clearDraft } from "@/lib/drafts";
-
-function getReplyAttachmentLabel(message: { text?: string; image?: string; audio?: string; attachment?: { kind?: string; mimeType?: string; name?: string } | null } | null) {
-  if (message?.attachment?.kind === "video" || message?.attachment?.mimeType?.startsWith("video/")) return "🎥 Vidéo";
-  if (message?.attachment?.kind === "audio" || message?.audio || message?.attachment?.mimeType?.startsWith("audio/")) return "🎤 Message audio";
-  if (message?.image || message?.attachment?.kind === "image" || message?.attachment?.mimeType?.startsWith("image/")) return "🖼️ Photo";
-  if (message?.attachment) return `📎 Fichier · ${message.attachment.name || "Pièce jointe"}`;
-  return "Message";
-}
 
 export default function MessageInput() {
   // etats pour la gestion des messages, les images, la saisie et l'envoi
@@ -44,6 +36,7 @@ export default function MessageInput() {
   const [isScheduling, setIsScheduling] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const documentInputRef = useRef<HTMLInputElement>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
 
   // état pour l'affichage du sélecteur d'emojis complet
@@ -301,6 +294,7 @@ export default function MessageInput() {
     setAttachmentFile(null);
     setImagePreview(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+    if (documentInputRef.current) documentInputRef.current.value = "";
   };
 
   // Insère l'emoji choisi dans le champ texte, à la position actuelle du
@@ -338,24 +332,14 @@ export default function MessageInput() {
 
     setIsSending(true);
     const replySnapshot = replyingTo;
-    let result: { success: boolean; message?: string };
-    try {
-      result = await sendMessage({
-        text,
-        image: imageFile,
-        attachment: attachmentFile,
-        audio: audioBlob,
-        replyTo: replySnapshot,
-      });
-    } catch (error) {
-      console.error("Erreur inattendue pendant l'envoi :", error);
-      result = { success: false, message: "Une erreur est survenue pendant l'envoi." };
-    } finally {
-      // Toujours libérer le verrou, même si l'envoi échoue : sinon aucun
-      // message suivant ne peut partir avant de recharger la page.
-      isSendingRef.current = false;
-      setIsSending(false);
-    }
+    const result = await sendMessage({
+      text,
+      image: imageFile,
+      attachment: attachmentFile,
+      audio: audioBlob,
+      replyTo: replySnapshot,
+    });
+    setIsSending(false);
 
     // En cas d'échec, conserve le texte, les pièces jointes et le contexte
     // de réponse afin que l'utilisateur puisse réessayer sans tout refaire.
@@ -401,7 +385,7 @@ export default function MessageInput() {
         <div className="mx-3 mt-2 px-3 py-2 flex items-center justify-between gap-2 rounded-xl border-l-2 border-accent-600 bg-accent-50/70 dark:bg-accent-950/30 text-sm">
           <div className="min-w-0 truncate">
             <span className="text-zinc-400">Réponse à : </span>
-            <span className="font-medium">{replyingTo.text?.trim() || getReplyAttachmentLabel(replyingTo)}</span>
+            {replyingTo.text}
           </div>
           <button
             type="button"
@@ -518,9 +502,10 @@ export default function MessageInput() {
 
       <div className="relative p-2 sm:p-3 flex items-end gap-2">
         <div className="flex-1 min-w-0 flex items-center gap-1 sm:gap-2 border border-zinc-300 dark:border-zinc-700 rounded-full px-2 sm:px-3 py-1.5 sm:py-2 bg-white/70 dark:bg-zinc-900/60 focus-within:border-accent-600 focus-within:ring-2 focus-within:ring-accent-600/15 transition-colors">
+          {/* Sélecteur habituel : photos et vidéos uniquement */}
           <input
             type="file"
-            accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.txt,.csv,.json"
+            accept="image/*,video/*"
             ref={fileInputRef}
             onChange={handleImageSelect}
             className="hidden"
@@ -529,9 +514,28 @@ export default function MessageInput() {
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
-            aria-label="Joindre un fichier, une photo, une vidéo ou un audio"
+            aria-label="Ajouter une photo ou une vidéo"
+            title="Photo ou vidéo"
           >
-            <Paperclip size={22} strokeWidth={2} />
+            <ImageIcon size={22} strokeWidth={2} />
+          </button>
+
+          {/* Sélecteur séparé : documents et autres fichiers, sans photos/vidéos */}
+          <input
+            type="file"
+            accept="audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.txt,.csv,.json,.odt,.ods,.rtf,.apk"
+            ref={documentInputRef}
+            onChange={handleImageSelect}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => documentInputRef.current?.click()}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
+            aria-label="Joindre un document ou un autre fichier"
+            title="Documents et autres fichiers"
+          >
+            <Paperclip size={21} strokeWidth={2} className="rotate-45" />
           </button>
 
           <input
