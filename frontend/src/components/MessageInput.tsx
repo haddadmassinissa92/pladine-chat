@@ -36,7 +36,7 @@ export default function MessageInput() {
   const [isScheduling, setIsScheduling] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const documentInputRef = useRef<HTMLInputElement>(null);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
 
   // état pour l'affichage du sélecteur d'emojis complet
@@ -294,7 +294,7 @@ export default function MessageInput() {
     setAttachmentFile(null);
     setImagePreview(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
-    if (documentInputRef.current) documentInputRef.current.value = "";
+    if (mediaInputRef.current) mediaInputRef.current.value = "";
   };
 
   // Insère l'emoji choisi dans le champ texte, à la position actuelle du
@@ -332,28 +332,35 @@ export default function MessageInput() {
 
     setIsSending(true);
     const replySnapshot = replyingTo;
-    const result = await sendMessage({
-      text,
-      image: imageFile,
-      attachment: attachmentFile,
-      audio: audioBlob,
-      replyTo: replySnapshot,
-    });
-    setIsSending(false);
+    try {
+      const result = await sendMessage({
+        text,
+        image: imageFile,
+        attachment: attachmentFile,
+        audio: audioBlob,
+        replyTo: replySnapshot,
+      });
 
-    // En cas d'échec, conserve le texte, les pièces jointes et le contexte
-    // de réponse afin que l'utilisateur puisse réessayer sans tout refaire.
-    if (!result?.success) {
-      window.alert(result?.message || "Impossible d'envoyer le message.");
-      return;
+      // En cas d'échec, conserve le texte, les pièces jointes et le contexte
+      // de réponse afin que l'utilisateur puisse réessayer sans tout refaire.
+      if (!result?.success) {
+        window.alert(result?.message || "Impossible d'envoyer le message.");
+        return;
+      }
+
+      setText("");
+      clearDraft(conversationId);
+      window.dispatchEvent(new Event("chatSettingsChanged"));
+      setLinkPreview(null);
+      removeImage();
+      removeAudio();
+    } catch (error) {
+      console.error("Erreur lors de l'envoi du message:", error);
+      window.alert("Une erreur est survenue pendant l'envoi. Réessaie.");
+    } finally {
+      isSendingRef.current = false;
+      setIsSending(false);
     }
-
-    setText("");
-    clearDraft(conversationId);
-    window.dispatchEvent(new Event("chatSettingsChanged"));
-    setLinkPreview(null);
-    removeImage();
-    removeAudio();
   };
 
   // Programme le texte actuellement écrit pour un envoi différé, à la
@@ -502,20 +509,18 @@ export default function MessageInput() {
 
       <div className="relative p-2 sm:p-3 flex items-end gap-2">
         <div className="flex-1 min-w-0 flex items-center gap-1 sm:gap-2 border border-zinc-300 dark:border-zinc-700 rounded-full px-2 sm:px-3 py-1.5 sm:py-2 bg-white/70 dark:bg-zinc-900/60 focus-within:border-accent-600 focus-within:ring-2 focus-within:ring-accent-600/15 transition-colors">
-          {/* Sélecteur média : conserve l'icône photo à sa place habituelle, pour photos et vidéos. */}
           <input
             type="file"
-            accept="image/*,video/*"
-            ref={fileInputRef}
+            accept="image/*,video/*,audio/*"
+            ref={mediaInputRef}
             onChange={handleImageSelect}
             className="hidden"
           />
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => mediaInputRef.current?.click()}
             className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Ajouter une photo ou une vidéo"
-            title="Photos et vidéos"
           >
             <ImageIcon size={22} strokeWidth={2} />
           </button>
@@ -531,22 +536,21 @@ export default function MessageInput() {
             style={{ border: "none", outline: "none", boxShadow: "none" }}
           />
 
-          {/* Trombone vertical côté emojis et micro : documents et autres fichiers uniquement. */}
           <input
             type="file"
-            accept="audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.txt,.csv,.json,.mp3,.m4a,.wav,.ogg"
-            ref={documentInputRef}
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.txt,.csv,.json,.odt,.ods,.odp"
+            ref={fileInputRef}
             onChange={handleImageSelect}
             className="hidden"
           />
           <button
             type="button"
-            onClick={() => documentInputRef.current?.click()}
+            onClick={() => fileInputRef.current?.click()}
             className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-zinc-500 hover:text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600"
             aria-label="Joindre un document ou un autre fichier"
-            title="Documents et autres fichiers"
+            title="Joindre un document ou un autre fichier"
           >
-            <Paperclip size={22} strokeWidth={2} />
+            <Paperclip size={22} strokeWidth={2} className="-rotate-45" />
           </button>
 
           <button
