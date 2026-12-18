@@ -275,24 +275,19 @@ export const useChatStore = create((set, get) => ({
     }
 
     const conversationId = selectedGroup?._id || selectedUser?._id;
+    // Accepte les différentes formes possibles du message sélectionné
+    // (document MongoDB, objet déjà normalisé ou identifiant brut).
     const replyToId = typeof data.replyTo === "string"
-      ? data.replyTo
-      : data.replyTo?._id;
+      ? data.replyTo.trim()
+      : (data.replyTo?._id || data.replyTo?.id || data.replyTo?.messageId || "").toString().trim();
 
     const imageTypes = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"];
     const audioTypes = ["audio/webm", "audio/ogg", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/wav", "audio/x-wav"];
     if (data.image && (!imageTypes.includes(data.image.type?.toLowerCase()) || data.image.size > 12 * 1024 * 1024)) {
       return { success: false, message: "Image invalide ou trop volumineuse (12 Mo maximum)." };
     }
-    if (data.audio && (!audioTypes.includes(data.audio.type?.split(";")[0].toLowerCase()) || data.audio.size > 25 * 1024 * 1024)) {
-      return { success: false, message: "Format audio invalide ou fichier trop volumineux (25 Mo maximum)." };
-    }
-    if (data.attachment) {
-      const allowedExtensions = ["pdf","txt","csv","json","rtf","doc","docx","xls","xlsx","ppt","pptx","zip","rar","7z","odt","ods","odp","mp4","webm","mov","ogv","mkv"];
-      const extension = data.attachment.name?.split(".").pop()?.toLowerCase();
-      if (data.attachment.size > 25 * 1024 * 1024 || !allowedExtensions.includes(extension)) {
-        return { success: false, message: "Format de fichier non pris en charge ou fichier trop volumineux (25 Mo maximum)." };
-      }
+    if (data.audio && (!audioTypes.includes(data.audio.type?.split(";")[0].toLowerCase()) || data.audio.size > 12 * 1024 * 1024)) {
+      return { success: false, message: "Format audio invalide ou fichier trop volumineux (12 Mo maximum)." };
     }
 
     try {
@@ -300,8 +295,7 @@ export const useChatStore = create((set, get) => ({
       if (data.text) formData.append("text", data.text);
       if (data.image) formData.append("image", data.image);
       if (data.audio) formData.append("image", data.audio);
-      if (data.attachment) formData.append("file", data.attachment, data.attachment.name);
-      if (replyToId) formData.append("replyTo", replyToId);
+      if (replyToId) formData.set("replyTo", replyToId);
       if (selectedGroup) formData.append("groupId", selectedGroup._id);
 
       const res = await axiosInstance.post(
@@ -425,7 +419,6 @@ export const useChatStore = create((set, get) => ({
       if (message.text) formData.append("text", message.text);
       if (message.image && message._id) formData.append("forwardedImageMessageId", message._id);
       if (message.audio && message._id) formData.append("forwardedAudioMessageId", message._id);
-      if (message.attachment?.url && message._id) formData.append("forwardedAttachmentMessageId", message._id);
       if (target.groupId) formData.append("groupId", target.groupId);
 
       const targetId = target.groupId || target.userId;

@@ -3,7 +3,6 @@
 // Importation des bibliothèques nécessaires
 const cloudinary = require("cloudinary").v2;
 const ogs = require("open-graph-scraper");
-const path = require("path");
 
 // Importation des modèles
 const Message = require("../models/message.model");
@@ -16,7 +15,7 @@ const logger = require("../logger");
 // Récupère l'historique des messages entre l'utilisateur connecté et un autre utilisateur
 const { getReceiverSocketId, io } = require("../socket");
 const { fetchHtmlSafely } = require("../utils/safeUrl");
-const { cleanMimeType, VIDEO_TYPES } = require("../middlewares/multer.middleware");
+const { cleanMimeType } = require("../middlewares/multer.middleware");
 const { sendPushToUser, sendExpoPushToUser } = require("../push.service");
 
 // Nombre de messages chargés par page (premier chargement, puis à chaque remontée dans l'historique)
@@ -102,7 +101,7 @@ exports.getMessages = async (req, res) => {
     const messagesDesc = await Message.find(filter)
       .sort({ createdAt: -1 })
       .limit(MESSAGES_PER_PAGE)
-      .populate("replyTo", "text");
+      .populate("replyTo", "text image audio attachment");
 
     const messages = messagesDesc.reverse();
 
@@ -144,11 +143,11 @@ exports.getMessagesAroundDate = async (req, res) => {
       Message.find({ ...baseFilter, createdAt: { $lt: targetDate } })
         .sort({ createdAt: -1 })
         .limit(half)
-        .populate("replyTo", "text"),
+        .populate("replyTo", "text image audio attachment"),
       Message.find({ ...baseFilter, createdAt: { $gte: targetDate } })
         .sort({ createdAt: 1 })
         .limit(half)
-        .populate("replyTo", "text"),
+        .populate("replyTo", "text image audio attachment"),
     ]);
 
     const messages = [...beforeDesc.reverse(), ...afterAsc];
@@ -366,14 +365,13 @@ const findAuthorizedForward = async (sourceMessageId, field, userId) => {
   if (!isObjectId(String(sourceMessageId || ""))) return null;
 
   const source = await Message.findById(sourceMessageId).select(
-    "sender receiver group pendingApproval image audio attachment expiresAt",
+    "sender receiver group pendingApproval image audio expiresAt",
   );
   if (!source || source.pendingApproval || source.expiresAt && source.expiresAt <= new Date()) {
     return null;
   }
 
-  const mediaValue = field === "attachment" ? source.attachment : source[field];
-  const mediaUrl = field === "attachment" ? mediaValue?.url : mediaValue;
+  const mediaUrl = source[field];
   if (typeof mediaUrl !== "string" || !mediaUrl.trim()) return null;
 
   if (source.group) {
@@ -395,22 +393,14 @@ const findAuthorizedForward = async (sourceMessageId, field, userId) => {
     }
   }
 
-  return field === "attachment" ? {
-    url: mediaValue.url,
-    name: mediaValue.name,
-    mimeType: mediaValue.mimeType,
-    size: mediaValue.size,
-    kind: mediaValue.kind,
-    resourceType: mediaValue.resourceType,
-  } : mediaUrl;
+  return mediaUrl;
 };
 
 // Envoie un nouveau message
 exports.sendMessage = async (req, res) => {
   let uploadedMedia = null;
-  const uploadedMediaList = [];
   try {
-    const { text, replyTo, groupId, forwardedImageMessageId, forwardedAudioMessageId, forwardedAttachmentMessageId } = req.body;
+    const { text, replyTo, groupId, forwardedImageMessageId, forwardedAudioMessageId } = req.body;
     const { id: receiverId } = req.params;
     const senderId = req.user._id;
 
@@ -510,8 +500,6 @@ exports.sendMessage = async (req, res) => {
 
     let imageUrl = "";
     let audioUrl = "";
-    let attachmentData = null;
-    const uploadedFile = req.documentFile || null;
 
     if (req.file) {
       const fileType = cleanMimeType(req.file.mimetype);
@@ -524,44 +512,13 @@ exports.sendMessage = async (req, res) => {
           timeout: 60000,
         });
         uploadedMedia = { publicId: uploadResponse.public_id, resourceType: "video" };
-        uploadedMediaList.push(uploadedMedia);
         audioUrl = uploadResponse.secure_url;
       } else {
         const uploadResponse = await uploadWithRetry(base64File);
         uploadedMedia = { publicId: uploadResponse.public_id, resourceType: "image" };
-        uploadedMediaList.push(uploadedMedia);
         imageUrl = uploadResponse.secure_url;
       }
-    }
-
-    if (uploadedFile) {
-      const mimeType = cleanMimeType(uploadedFile.mimetype);
-      const isVideo = VIDEO_TYPES.has(mimeType);
-      const resourceType = isVideo ? "video" : "raw";
-      const safeName = path.basename(String(uploadedFile.originalname || "piece-jointe"))
-        .replace(/[\r\n\u0000-\u001f\u007f]/g, "_").slice(0, 180) || "piece-jointe";
-      const base64File = `data:${mimeType};base64,${uploadedFile.buffer.toString("base64")}`;
-      const uploadResponse = await cloudinary.uploader.upload(base64File, {
-        folder: "chat-app/attachments",
-        resource_type: resourceType,
-        use_filename: true,
-        unique_filename: true,
-        filename_override: safeName,
-        timeout: 120000,
-      });
-      uploadedMedia = { publicId: uploadResponse.public_id, resourceType };
-      uploadedMediaList.push(uploadedMedia);
-      attachmentData = {
-        url: uploadResponse.secure_url,
-        name: safeName,
-        mimeType,
-        size: uploadedFile.size,
-        kind: isVideo ? "video" : "document",
-        resourceType,
-      };
-    }
-
-    if (!req.file) {
+    } else {
       // Transfert d'un message existant : l'image/l'audio est déjà hébergé
       // sur Cloudinary, pas besoin de re-télécharger le fichier, on réutilise
       // directement son URL (limité aux URLs de notre propre compte
@@ -574,13 +531,9 @@ exports.sendMessage = async (req, res) => {
         audioUrl = await findAuthorizedForward(forwardedAudioMessageId, "audio", senderId);
         if (!audioUrl) return res.status(403).json({ message: "Tu n'es pas autorisé à transférer cet audio." });
       }
-      if (forwardedAttachmentMessageId) {
-        attachmentData = await findAuthorizedForward(forwardedAttachmentMessageId, "attachment", senderId);
-        if (!attachmentData) return res.status(403).json({ message: "Tu n'es pas autorisé à transférer cette pièce jointe." });
-      }
     }
 
-    if (!text?.trim() && !imageUrl && !audioUrl && !attachmentData) {
+    if (!text?.trim() && !imageUrl && !audioUrl) {
       return res.status(400).json({ message: "Un message doit contenir du texte ou une pièce jointe valide." });
     }
 
@@ -598,13 +551,12 @@ exports.sendMessage = async (req, res) => {
       text,
       image: imageUrl,
       audio: audioUrl,
-      attachment: attachmentData,
       replyTo: replyTo || null,
       pendingApproval: isPendingApproval,
       expiresAt,
     });
 
-    await newMessage.populate("replyTo", "text");
+    await newMessage.populate("replyTo", "text image audio attachment");
 
     if (groupId) {
       if (isPendingApproval) {
@@ -712,7 +664,6 @@ exports.sendMessage = async (req, res) => {
     }
 
     uploadedMedia = null; // Le média est maintenant référencé par un message enregistré.
-    uploadedMediaList.length = 0;
     res.status(201).json(newMessage);
 
     // Si le texte contient un lien, on récupère son aperçu en arrière-plan,
@@ -722,49 +673,15 @@ exports.sendMessage = async (req, res) => {
       fetchAndAttachLinkPreview(newMessage, detectedUrl);
     }
   } catch (error) {
-    for (const media of uploadedMediaList) {
-      if (!media?.publicId) continue;
+    if (uploadedMedia?.publicId) {
       try {
-        await cloudinary.uploader.destroy(media.publicId, { resource_type: media.resourceType });
+        await cloudinary.uploader.destroy(uploadedMedia.publicId, { resource_type: uploadedMedia.resourceType });
       } catch (cleanupError) {
         logger.warn({ err: cleanupError }, "Nettoyage du média non enregistré impossible");
       }
     }
     logger.error({ err: error }, "Erreur lors de l'envoi d'un message");
     res.status(500).json({ message: "Erreur serveur." });
-  }
-};
-
-// Téléchargement protégé d'une pièce jointe avec conservation du nom et de l'extension d'origine.
-exports.downloadAttachment = async (req, res) => {
-  try {
-    const message = await Message.findById(req.params.id).select("sender receiver group attachment pendingApproval");
-    if (!message?.attachment?.url) return res.status(404).json({ message: "Pièce jointe introuvable." });
-    const userId = req.user._id.toString();
-    let authorized = message.sender.toString() === userId || (message.receiver && message.receiver.toString() === userId);
-    if (message.group) {
-      const group = await Group.findById(message.group).select("members");
-      authorized = authorized || Boolean(group?.members.some((member) => member.toString() === userId));
-      if (message.pendingApproval && message.sender.toString() !== userId) authorized = false;
-    }
-    if (!authorized) return res.status(403).json({ message: "Tu n'es pas autorisé à télécharger cette pièce jointe." });
-
-    const upstream = await fetch(message.attachment.url);
-    if (!upstream.ok) throw new Error(`Cloudinary download failed (${upstream.status})`);
-    const bytes = Buffer.from(await upstream.arrayBuffer());
-    const filename = String(message.attachment.name || "piece-jointe")
-      .replace(/[\r\n\u0000-\u001f\u007f]/g, "_").replace(/[\\/]/g, "_").slice(0, 180);
-    const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-    const fallbackName = filename.replace(/[^\x20-\x7E]|["\\;]/g, "_");
-    res.setHeader("Content-Type", message.attachment.mimeType || "application/octet-stream");
-    res.setHeader("Content-Length", bytes.length);
-    res.setHeader("Content-Disposition", `attachment; filename="${fallbackName}"; filename*=UTF-8''${encoded}`);
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Cache-Control", "private, no-store");
-    return res.status(200).send(bytes);
-  } catch (error) {
-    logger.error({ err: error }, "Erreur lors du téléchargement d'une pièce jointe");
-    return res.status(502).json({ message: "Impossible de télécharger ce fichier pour le moment." });
   }
 };
 

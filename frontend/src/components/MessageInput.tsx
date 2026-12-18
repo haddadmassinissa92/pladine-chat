@@ -373,7 +373,12 @@ export default function MessageInput() {
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 
     setIsSending(true);
-    const replySnapshot = replyingTo;
+    // Capture explicitement l'identifiant du message cité avant l'envoi.
+    // Cela évite de perdre la référence si le store est mis à jour pendant
+    // l'envoi ou si l'objet message contient une forme différente.
+    const replySnapshot = replyingTo
+      ? (replyingTo._id || replyingTo.id || replyingTo.messageId || null)
+      : null;
     try {
       const result = await sendMessage({
         text,
@@ -434,7 +439,7 @@ export default function MessageInput() {
         <div className="mx-3 mt-2 px-3 py-2 flex items-center justify-between gap-2 rounded-xl border-l-2 border-accent-600 bg-accent-50/70 dark:bg-accent-950/30 text-sm">
           <div className="min-w-0 truncate">
             <span className="text-zinc-400">Réponse à : </span>
-            {replyingTo.text}
+            {replyingTo.text?.trim() || (replyingTo.image ? "📷 Image" : replyingTo.audio ? "🎤 Message vocal" : replyingTo.attachment?.name ? `📎 ${replyingTo.attachment.name}` : "Message")}
           </div>
           <button
             type="button"
