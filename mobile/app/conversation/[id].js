@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { EmojiKeyboard, fr } from 'rn-emoji-keyboard';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as SecureStore from 'expo-secure-store';
 import {
@@ -114,6 +115,7 @@ export default function ConversationScreen() {
   const [quickReplies, setQuickReplies] = useState(['Bonjour !', 'Je te réponds dès que possible.', 'Merci beaucoup 😊', 'D’accord, à tout à l’heure !']);
   const [quickRepliesVisible, setQuickRepliesVisible] = useState(false);
   const [image, setImage] = useState(null);
+  const [documentAttachment, setDocumentAttachment] = useState(null);
   const [audioAttachment, setAudioAttachment] = useState(null);
   const [replyTo, setReplyTo] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
@@ -379,7 +381,31 @@ export default function ConversationScreen() {
         return;
       }
       setImage(asset);
+      setDocumentAttachment(null);
       setAudioAttachment(null);
+    }
+  };
+
+  const chooseDocument = async () => {
+    if (recorderState.isRecording || sending) return;
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      if (asset.size && asset.size > 25 * 1024 * 1024) {
+        setError('Le document dépasse la limite de 25 Mo.');
+        return;
+      }
+      setDocumentAttachment(asset);
+      setImage(null);
+      setAudioAttachment(null);
+      setError('');
+    } catch (pickerError) {
+      setError(getErrorMessage(pickerError));
     }
   };
 
@@ -397,6 +423,7 @@ export default function ConversationScreen() {
         return;
       }
       setImage(null);
+      setDocumentAttachment(null);
       setAudioAttachment(null);
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await audioRecorder.prepareToRecordAsync();
@@ -408,7 +435,7 @@ export default function ConversationScreen() {
 
   const send = async () => {
     const cleanText = text.trim();
-    if ((!cleanText && !image && !audioAttachment) || recorderState.isRecording) return;
+    if ((!cleanText && !image && !documentAttachment && !audioAttachment) || recorderState.isRecording) return;
     setSending(true);
     setError('');
     try {
@@ -432,6 +459,13 @@ export default function ConversationScreen() {
           type: image.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg'),
         });
       }
+      if (documentAttachment) {
+        form.append('file', {
+          uri: documentAttachment.uri,
+          name: documentAttachment.name || `document-${Date.now()}`,
+          type: documentAttachment.mimeType || 'application/octet-stream',
+        });
+      }
       if (audioAttachment) {
         form.append('image', {
           uri: audioAttachment.uri,
@@ -443,6 +477,7 @@ export default function ConversationScreen() {
       setMessages((current) => current.some((item) => item._id === response.data._id) ? current : [...current, response.data]);
       setText('');
       setImage(null);
+      setDocumentAttachment(null);
       setAudioAttachment(null);
       setReplyTo(null);
       setSelectedMessage(null);
@@ -543,6 +578,7 @@ export default function ConversationScreen() {
     setEditingMessage(message);
     setReplyTo(null);
     setImage(null);
+    setDocumentAttachment(null);
     setAudioAttachment(null);
     setText(message.text || '');
     setSelectedMessage(null);
@@ -791,7 +827,7 @@ export default function ConversationScreen() {
     </Pressable>
   );
 
-  const sendDisabled = sending || recorderState.isRecording || (!text.trim() && !image && !audioAttachment);
+  const sendDisabled = sending || recorderState.isRecording || (!text.trim() && !image && !documentAttachment && !audioAttachment);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }} edges={['top', 'bottom']}>
@@ -921,6 +957,20 @@ export default function ConversationScreen() {
             </Pressable>
           </View>
         ) : null}
+        {documentAttachment && !editingMessage ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 14, paddingVertical: 8 }}>
+            <View style={{ width: 46, height: 46, borderRadius: 10, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="document-text-outline" size={23} color={c.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>{documentAttachment.name || 'Document sélectionné'}</Text>
+              <Text style={{ color: c.muted, fontSize: 11, marginTop: 3 }}>{documentAttachment.size ? `${(documentAttachment.size / 1024 / 1024).toFixed(2)} Mo` : documentAttachment.mimeType || 'Document'}</Text>
+            </View>
+            <Pressable onPress={() => setDocumentAttachment(null)} accessibilityRole="button" accessibilityLabel="Retirer le document">
+              <Ionicons name="close-circle" size={23} color={c.danger} />
+            </Pressable>
+          </View>
+        ) : null}
         {audioAttachment && !editingMessage ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
             <Ionicons name="mic" size={22} color={c.primary} />
@@ -950,21 +1000,32 @@ export default function ConversationScreen() {
           {!editingMessage ? (
             <Pressable
               onPress={chooseImage}
-              disabled={sending || recorderState.isRecording || Boolean(audioAttachment)}
+              disabled={sending || recorderState.isRecording || Boolean(audioAttachment) || Boolean(documentAttachment)}
               accessibilityRole="button"
-              accessibilityLabel="Joindre une image"
-              style={{ padding: 8, opacity: sending || recorderState.isRecording || audioAttachment ? 0.45 : 1 }}
+              accessibilityLabel="Joindre une image ou une vidéo"
+              style={{ padding: 8, opacity: sending || recorderState.isRecording || audioAttachment || documentAttachment ? 0.45 : 1 }}
             >
               <Ionicons name="image-outline" size={23} color={c.primary} />
             </Pressable>
           ) : null}
           {!editingMessage ? (
             <Pressable
+              onPress={chooseDocument}
+              disabled={sending || recorderState.isRecording || Boolean(image) || Boolean(audioAttachment)}
+              accessibilityRole="button"
+              accessibilityLabel="Joindre un document"
+              style={{ padding: 8, opacity: sending || recorderState.isRecording || image || audioAttachment ? 0.45 : 1 }}
+            >
+              <Ionicons name="attach-outline" size={24} color={c.primary} />
+            </Pressable>
+          ) : null}
+          {!editingMessage ? (
+            <Pressable
               onPress={toggleAudioRecording}
-              disabled={sending || Boolean(image) || Boolean(audioAttachment)}
+              disabled={sending || Boolean(image) || Boolean(documentAttachment) || Boolean(audioAttachment)}
               accessibilityRole="button"
               accessibilityLabel={recorderState.isRecording ? 'Arrêter l’enregistrement vocal' : 'Enregistrer un message vocal'}
-              style={{ padding: 8, opacity: sending || image || audioAttachment ? 0.45 : 1 }}
+              style={{ padding: 8, opacity: sending || image || documentAttachment || audioAttachment ? 0.45 : 1 }}
             >
               <Ionicons name={recorderState.isRecording ? 'stop-circle' : 'mic-outline'} size={24} color={recorderState.isRecording ? c.danger : c.primary} />
             </Pressable>
