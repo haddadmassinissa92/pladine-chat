@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { EmojiKeyboard, fr } from 'rn-emoji-keyboard';
@@ -344,15 +344,20 @@ export default function ConversationScreen() {
     if (recorderState.isRecording) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      setError('Autorise l’accès aux photos pour envoyer une image.');
+      setError('Autorise l’accès à la photothèque pour envoyer une image ou une vidéo.');
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
+      mediaTypes: ['images', 'videos'],
       quality: 0.8,
     });
     if (!result.canceled) {
-      setImage(result.assets[0]);
+      const asset = result.assets[0];
+      if (asset.fileSize && asset.fileSize > 25 * 1024 * 1024) {
+        setError('La vidéo ou l’image dépasse la limite de 25 Mo.');
+        return;
+      }
+      setImage(asset);
       setAudioAttachment(null);
     }
   };
@@ -399,10 +404,11 @@ export default function ConversationScreen() {
       if (replyTo?._id) form.append('replyTo', replyTo._id);
       if (isGroup) form.append('groupId', String(id));
       if (image) {
-        form.append('image', {
+        const isVideo = image.type === 'video' || String(image.mimeType || '').startsWith('video/');
+        form.append(isVideo ? 'file' : 'image', {
           uri: image.uri,
-          name: image.fileName || `photo-${Date.now()}.jpg`,
-          type: image.mimeType || 'image/jpeg',
+          name: image.fileName || `${isVideo ? 'video' : 'photo'}-${Date.now()}.${isVideo ? 'mp4' : 'jpg'}`,
+          type: image.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg'),
         });
       }
       if (audioAttachment) {
@@ -690,14 +696,29 @@ export default function ConversationScreen() {
             </View>
           ) : null}
           {isGroup && !mine ? <Text style={{ color: c.primary, fontSize: 12, fontWeight: '700', marginBottom: 4 }}>{item.sender?.username || 'Membre'}</Text> : null}
-          {item.replyTo ? (
-            <View style={{ borderLeftWidth: 3, borderLeftColor: mine ? c.onPrimary : c.primary, paddingLeft: 8, marginBottom: 7 }}>
-              <Text numberOfLines={1} style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700' }}>Réponse à</Text>
-              <Text numberOfLines={2} style={{ color: mine ? c.onPrimary : c.muted, fontSize: 12 }}>{item.replyTo.text || 'Message indisponible'}</Text>
-            </View>
-          ) : null}
+          {item.replyTo ? (() => {
+            const quoted = item.replyTo;
+            const kind = String(quoted.attachment?.kind || '').toLowerCase();
+            const quotedUrl = quoted.linkPreview?.url || quoted.text?.match(/https?:\/\/[^\s]+/i)?.[0];
+            const type = quoted.image ? 'image' : kind === 'video' ? 'video' : (quoted.audio || kind === 'audio') ? 'audio' : kind === 'document' ? 'document' : (quoted.linkPreview || quotedUrl) ? 'link' : null;
+            const iconNames = { image: 'image-outline', video: 'videocam-outline', audio: 'mic-outline', document: 'document-text-outline', link: 'link-outline' };
+            const labels = { image: 'Photo', video: 'Vidéo', audio: 'Message vocal', document: 'Document', link: 'Lien' };
+            const detail = quoted.attachment?.name || quoted.linkPreview?.title || quotedUrl || quoted.text || 'Message indisponible';
+            return <View style={{ borderLeftWidth: 3, borderLeftColor: mine ? c.onPrimary : c.primary, paddingLeft: 8, marginBottom: 7 }}>
+              <Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700' }}>Réponse à</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                {type ? <Ionicons name={iconNames[type]} size={15} color={mine ? c.onPrimary : c.primary} /> : null}
+                <Text numberOfLines={2} style={{ flex: 1, color: mine ? c.onPrimary : c.muted, fontSize: 12 }}>{type ? `${labels[type]} · ${type === 'image' || type === 'audio' ? '' : detail}` : detail}</Text>
+              </View>
+            </View>;
+          })() : null}
           {item.image ? <Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10, marginBottom: item.text ? 8 : 0 }} resizeMode="cover" /> : null}
           {item.audio ? <AudioMessage uri={item.audio} mine={mine} colors={c} /> : null}
+          {item.attachment?.url ? <Pressable onPress={() => Linking.openURL(item.attachment.url).catch(() => Alert.alert('Ouverture impossible', 'Impossible d’ouvrir cette pièce jointe.'))} accessibilityRole="button" accessibilityLabel={`Ouvrir ${item.attachment.name || (item.attachment.kind === 'video' ? 'la vidéo' : 'le document')}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 9, paddingHorizontal: 10, borderRadius: 10, backgroundColor: mine ? 'rgba(255,255,255,0.14)' : c.background, marginBottom: item.text ? 8 : 0 }}>
+            <Ionicons name={item.attachment.kind === 'video' ? 'videocam-outline' : 'document-text-outline'} size={25} color={mine ? c.onPrimary : c.primary} />
+            <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: mine ? c.onPrimary : c.text, fontWeight: '700', fontSize: 13 }}>{item.attachment.name || (item.attachment.kind === 'video' ? 'Vidéo' : 'Document')}</Text><Text style={{ color: mine ? c.onPrimary : c.muted, fontSize: 11 }}>Appuyer pour ouvrir</Text></View>
+            <Ionicons name="open-outline" size={17} color={mine ? c.onPrimary : c.muted} />
+          </Pressable> : null}
           {item.text ? <Text style={{ color: mine ? c.onPrimary : c.text, fontSize: 16, lineHeight: 22 }}>{item.text}</Text> : null}
           {item.text ? <MessageTranslation messageId={item._id} mine={mine} colors={c} /> : null}
           {Object.keys(reactionCounts).length ? (
@@ -843,7 +864,7 @@ export default function ConversationScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 7, backgroundColor: c.surface }}>
             <View style={{ flex: 1, borderLeftWidth: 3, borderLeftColor: editingMessage ? c.brand : c.primary, paddingLeft: 8 }}>
               <Text style={{ color: editingMessage ? c.brand : c.primary, fontSize: 11, fontWeight: '700' }}>{editingMessage ? 'Modifier le message' : 'Réponse à'}</Text>
-              <Text numberOfLines={1} style={{ color: c.muted, fontSize: 12 }}>{editingMessage?.text || replyTo?.text || 'Pièce jointe'}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><Ionicons name={replyTo?.image ? 'image-outline' : replyTo?.audio ? 'mic-outline' : replyTo?.attachment?.kind === 'video' ? 'videocam-outline' : replyTo?.attachment ? 'document-text-outline' : 'chatbubble-outline'} size={15} color={c.muted} /><Text numberOfLines={1} style={{ color: c.muted, fontSize: 12, flex: 1 }}>{editingMessage?.text || replyTo?.attachment?.name || replyTo?.text || (replyTo?.image ? 'Photo' : replyTo?.audio ? 'Message vocal' : replyTo?.attachment?.kind === 'video' ? 'Vidéo' : 'Pièce jointe')}</Text></View>
             </View>
             <Pressable
               onPress={() => {
@@ -860,8 +881,11 @@ export default function ConversationScreen() {
         ) : null}
         {image && !editingMessage ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 6 }}>
-            <Image source={{ uri: image.uri }} style={{ width: 54, height: 54, borderRadius: 11 }} />
-            <Pressable onPress={() => setImage(null)} accessibilityRole="button" accessibilityLabel="Retirer l’image">
+            {image.type === 'video' || String(image.mimeType || '').startsWith('video/')
+              ? <View style={{ width: 54, height: 54, borderRadius: 11, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="videocam-outline" size={25} color={c.primary} /></View>
+              : <Image source={{ uri: image.uri }} style={{ width: 54, height: 54, borderRadius: 11 }} />}
+            <Text numberOfLines={1} style={{ flex: 1, color: c.muted, fontSize: 12 }}>{image.fileName || (image.type === 'video' ? 'Vidéo sélectionnée' : 'Image sélectionnée')}</Text>
+            <Pressable onPress={() => setImage(null)} accessibilityRole="button" accessibilityLabel="Retirer la pièce jointe">
               <Ionicons name="close-circle" size={23} color={c.danger} />
             </Pressable>
           </View>
