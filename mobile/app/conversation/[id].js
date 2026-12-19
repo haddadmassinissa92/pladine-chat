@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { EmojiKeyboard, fr } from 'rn-emoji-keyboard';
 import * as ImagePicker from 'expo-image-picker';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import * as SecureStore from 'expo-secure-store';
 import {
   AudioModule,
@@ -65,6 +66,26 @@ function AudioMessage({ uri, mine, colors }) {
       </Text>
     </Pressable>
   );
+}
+
+function VideoAttachment({ uri, mine, colors }) {
+  const player = useVideoPlayer(uri, (instance) => { instance.loop = false; });
+  return (
+    <View style={{ width: 240, marginBottom: 8, overflow: 'hidden', borderRadius: 11, backgroundColor: '#111' }}>
+      <VideoView player={player} style={{ width: '100%', height: 180 }} nativeControls contentFit="contain" allowsFullscreen allowsPictureInPicture />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: mine ? 'rgba(255,255,255,0.12)' : colors.background }}>
+        <Ionicons name="videocam-outline" size={15} color={mine ? colors.onPrimary : colors.primary} />
+        <Text numberOfLines={1} style={{ flex: 1, color: mine ? colors.onPrimary : colors.text, fontSize: 11 }}>Vidéo</Text>
+      </View>
+    </View>
+  );
+}
+
+function getAttachmentKind(attachment) {
+  const mime = String(attachment?.mimeType || '').toLowerCase();
+  const name = String(attachment?.name || attachment?.filename || '').toLowerCase();
+  if (mime.startsWith('video/') || attachment?.kind === 'video' || /\.(mp4|mov|m4v|webm|3gp|mkv)$/.test(name)) return 'video';
+  return 'document';
 }
 
 export default function ConversationScreen() {
@@ -698,7 +719,8 @@ export default function ConversationScreen() {
           {isGroup && !mine ? <Text style={{ color: c.primary, fontSize: 12, fontWeight: '700', marginBottom: 4 }}>{item.sender?.username || 'Membre'}</Text> : null}
           {item.replyTo ? (() => {
             const quoted = item.replyTo;
-            const kind = String(quoted.attachment?.kind || '').toLowerCase();
+            const quotedAttachmentKind = getAttachmentKind(quoted.attachment);
+            const kind = quoted.attachment?.url ? quotedAttachmentKind : String(quoted.attachment?.kind || '').toLowerCase();
             const quotedUrl = quoted.linkPreview?.url || quoted.text?.match(/https?:\/\/[^\s]+/i)?.[0];
             const type = quoted.image ? 'image' : kind === 'video' ? 'video' : (quoted.audio || kind === 'audio') ? 'audio' : kind === 'document' ? 'document' : (quoted.linkPreview || quotedUrl) ? 'link' : null;
             const iconNames = { image: 'image-outline', video: 'videocam-outline', audio: 'mic-outline', document: 'document-text-outline', link: 'link-outline' };
@@ -714,12 +736,21 @@ export default function ConversationScreen() {
           })() : null}
           {item.image ? <Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10, marginBottom: item.text ? 8 : 0 }} resizeMode="cover" /> : null}
           {item.audio ? <AudioMessage uri={item.audio} mine={mine} colors={c} /> : null}
-          {item.attachment?.url ? <Pressable onPress={() => Linking.openURL(item.attachment.url).catch(() => Alert.alert('Ouverture impossible', 'Impossible d’ouvrir cette pièce jointe.'))} accessibilityRole="button" accessibilityLabel={`Ouvrir ${item.attachment.name || (item.attachment.kind === 'video' ? 'la vidéo' : 'le document')}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 9, paddingHorizontal: 10, borderRadius: 10, backgroundColor: mine ? 'rgba(255,255,255,0.14)' : c.background, marginBottom: item.text ? 8 : 0 }}>
-            <Ionicons name={item.attachment.kind === 'video' ? 'videocam-outline' : 'document-text-outline'} size={25} color={mine ? c.onPrimary : c.primary} />
-            <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: mine ? c.onPrimary : c.text, fontWeight: '700', fontSize: 13 }}>{item.attachment.name || (item.attachment.kind === 'video' ? 'Vidéo' : 'Document')}</Text><Text style={{ color: mine ? c.onPrimary : c.muted, fontSize: 11 }}>Appuyer pour ouvrir</Text></View>
-            <Ionicons name="open-outline" size={17} color={mine ? c.onPrimary : c.muted} />
-          </Pressable> : null}
-          {item.text ? <Text style={{ color: mine ? c.onPrimary : c.text, fontSize: 16, lineHeight: 22 }}>{item.text}</Text> : null}
+          {item.attachment?.url ? (getAttachmentKind(item.attachment) === 'video' ? (
+            <VideoAttachment uri={item.attachment.url} mine={mine} colors={c} />
+          ) : (
+            <Pressable onPress={() => Linking.openURL(item.attachment.url).catch(() => Alert.alert('Ouverture impossible', 'Impossible d’ouvrir ce document.'))} accessibilityRole="button" accessibilityLabel={`Ouvrir le document ${item.attachment.name || ''}`} style={{ width: 240, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 11, borderRadius: 11, backgroundColor: mine ? 'rgba(255,255,255,0.14)' : c.background, borderWidth: 1, borderColor: mine ? 'rgba(255,255,255,0.2)' : c.border, marginBottom: item.text ? 8 : 0 }}>
+              <View style={{ width: 42, height: 48, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: mine ? 'rgba(255,255,255,0.16)' : c.surface }}>
+                <Ionicons name="document-text" size={25} color={mine ? c.onPrimary : c.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text numberOfLines={2} style={{ color: mine ? c.onPrimary : c.text, fontWeight: '700', fontSize: 13 }}>{item.attachment.name || 'Document'}</Text>
+                <Text style={{ color: mine ? c.onPrimary : c.muted, fontSize: 11, marginTop: 4 }}>{item.attachment.mimeType || 'Fichier'}{item.attachment.size ? ` · ${(item.attachment.size / 1024 / 1024).toFixed(2)} Mo` : ''}</Text>
+                <Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700', marginTop: 5 }}>Appuyer pour consulter</Text>
+              </View>
+              <Ionicons name="download-outline" size={19} color={mine ? c.onPrimary : c.primary} />
+            </Pressable>
+          )) : null}          {item.text ? <Text style={{ color: mine ? c.onPrimary : c.text, fontSize: 16, lineHeight: 22 }}>{item.text}</Text> : null}
           {item.text ? <MessageTranslation messageId={item._id} mine={mine} colors={c} /> : null}
           {Object.keys(reactionCounts).length ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 7 }}>
