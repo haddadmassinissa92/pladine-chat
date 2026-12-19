@@ -102,7 +102,7 @@ exports.getMessages = async (req, res) => {
     const messagesDesc = await Message.find(filter)
       .sort({ createdAt: -1 })
       .limit(MESSAGES_PER_PAGE)
-      .populate("replyTo", "text image audio attachment");
+      .populate("replyTo", "text image audio attachment linkPreview");
 
     const messages = messagesDesc.reverse();
 
@@ -144,11 +144,11 @@ exports.getMessagesAroundDate = async (req, res) => {
       Message.find({ ...baseFilter, createdAt: { $lt: targetDate } })
         .sort({ createdAt: -1 })
         .limit(half)
-        .populate("replyTo", "text image audio attachment"),
+        .populate("replyTo", "text image audio attachment linkPreview"),
       Message.find({ ...baseFilter, createdAt: { $gte: targetDate } })
         .sort({ createdAt: 1 })
         .limit(half)
-        .populate("replyTo", "text image audio attachment"),
+        .populate("replyTo", "text image audio attachment linkPreview"),
     ]);
 
     const messages = [...beforeDesc.reverse(), ...afterAsc];
@@ -604,7 +604,7 @@ exports.sendMessage = async (req, res) => {
       expiresAt,
     });
 
-    await newMessage.populate("replyTo", "text image audio attachment");
+    await newMessage.populate("replyTo", "text image audio attachment linkPreview");
 
     if (groupId) {
       if (isPendingApproval) {
