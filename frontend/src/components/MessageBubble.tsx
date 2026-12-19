@@ -9,7 +9,7 @@ import { useAuthStore } from "@/store/useAuthStore";
 import EmojiPicker from "./EmojiPicker";
 import MessageTranslation from "./MessageTranslation";
 import Avatar from "./Avatar";
-import { SmilePlus, Plus, X, Check, CheckCheck, Forward, Reply, MoreHorizontal, Pin, Flag, Copy, Pencil, Trash2 } from "lucide-react";
+import { SmilePlus, Plus, X, Check, CheckCheck, Forward, Reply, MoreHorizontal, Pin, Flag, Copy, Pencil, Trash2, Image as ImageIcon, Video, FileText, Link2, Mic } from "lucide-react";
 import { axiosInstance } from "@/lib/axios";
 
 // Type volontairement souple : couvre à la fois la forme d'un contact
@@ -66,6 +66,7 @@ type Message = {
     image?: string;
     audio?: string;
     attachment?: { name?: string; kind?: string; mimeType?: string } | null;
+    linkPreview?: { url?: string; title?: string } | null;
   } | null;
 };
 
@@ -512,11 +513,29 @@ export default function MessageBubble({
               </div>
             )}
 
-            {msg.replyTo && (
-              <div className="text-xs opacity-70 border-l-2 pl-2 mb-1 italic truncate">
-                {msg.replyTo.text?.trim() || (msg.replyTo.image ? "📷 Image" : msg.replyTo.audio ? "🎤 Message vocal" : msg.replyTo.attachment?.name ? `📎 ${msg.replyTo.attachment.name}` : "Message")}
-              </div>
-            )}
+            {msg.replyTo && (() => {
+              const quoted = msg.replyTo;
+              const quotedText = quoted.text?.trim() || "";
+              const attachmentKind = quoted.attachment?.kind?.toLowerCase() || "";
+              const quotedUrl = quoted.linkPreview?.url || (quotedText.match(/https?:\/\/[^\s]+/i)?.[0] ?? "");
+              const isVideo = attachmentKind === "video" || /\.(mp4|mov|webm|m4v)(?:\?|$)/i.test(quoted.attachment?.name || "");
+              const isDocument = Boolean(quoted.attachment?.name) && !isVideo && attachmentKind !== "audio";
+              let QuoteIcon = null;
+              let quoteLabel = "";
+              let quoteContent = quotedText;
+              if (quoted.image) { QuoteIcon = ImageIcon; quoteLabel = "Image"; quoteContent = ""; }
+              else if (isVideo) { QuoteIcon = Video; quoteLabel = "Vidéo"; quoteContent = quoted.attachment?.name || ""; }
+              else if (quoted.audio || attachmentKind === "audio") { QuoteIcon = Mic; quoteLabel = "Message vocal"; quoteContent = ""; }
+              else if (isDocument) { QuoteIcon = FileText; quoteLabel = "Document"; quoteContent = quoted.attachment?.name || ""; }
+              else if (quoted.linkPreview || quotedUrl) { QuoteIcon = Link2; quoteLabel = "Lien"; quoteContent = quoted.linkPreview?.title || quotedUrl || quotedText; }
+              return (
+                <div className="text-xs opacity-75 border-l-2 pl-2 mb-1 truncate flex items-center gap-1.5 min-w-0" title={quoteContent || quoteLabel || "Message"}>
+                  {QuoteIcon ? <QuoteIcon size={13} className="shrink-0" /> : null}
+                  {quoteLabel ? <span className="font-semibold shrink-0">{quoteLabel}</span> : null}
+                  {quoteContent ? <span className="truncate">{quoteLabel ? `· ${quoteContent}` : quoteContent}</span> : (!quoteLabel ? <span>Message</span> : null)}
+                </div>
+              );
+            })()}
             {msg.pinnedAt && (
               <div className="mb-1 flex items-center gap-1 text-[11px] opacity-75">
                 <Pin size={12} />
