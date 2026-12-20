@@ -9,9 +9,16 @@ module.exports = ({ config }) => {
     "expo-document-picker",
     "expo-image-picker",
     "expo-notifications",
-    "expo-media-library",
     "expo-font",
     "expo-asset",
+    [
+      'expo-media-library',
+      {
+        granularPermissions: ['photo', 'video'],
+        photosPermission: 'PladiChat doit accéder aux photos pour enregistrer les images.',
+        savePhotosPermission: 'PladiChat doit pouvoir enregistrer les images et vidéos.'
+      }
+    ],
   ];
 
   const googleServicesFile = './google-services.json';

@@ -7,7 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as SecureStore from 'expo-secure-store';
 import {
@@ -41,7 +41,7 @@ const downloadAndShareAttachment = async (attachment, mediaKind = 'document') =>
     if (result.status && (result.status < 200 || result.status >= 300)) throw new Error(`Téléchargement refusé (${result.status}).`);
 
     if (normalizedKind === 'image' || normalizedKind === 'video') {
-      const permission = await MediaLibrary.requestPermissionsAsync();
+      const permission = await MediaLibrary.requestPermissionsAsync(false, ['photo', 'video']);
       if (permission.granted) {
         await MediaLibrary.saveToLibraryAsync(result.uri);
         Alert.alert('Téléchargement terminé', normalizedKind === 'image' ? 'La photo a été enregistrée dans ta galerie.' : 'La vidéo a été enregistrée dans ta galerie.');
