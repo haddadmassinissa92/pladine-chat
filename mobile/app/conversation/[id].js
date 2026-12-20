@@ -5,6 +5,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { EmojiKeyboard, fr } from 'rn-emoji-keyboard';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
+import * as MediaLibrary from 'expo-media-library';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as SecureStore from 'expo-secure-store';
 import {
@@ -23,6 +26,56 @@ import { Avatar, Card, Notice } from '../../src/components/ui';
 import MessageTranslation from '../../src/components/MessageTranslation';
 import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
+
+const downloadAndShareAttachment = async (attachment, mediaKind = 'document') => {
+  const url = typeof attachment === 'string' ? attachment : attachment?.url;
+  if (!url) { Alert.alert('Téléchargement impossible', 'Le lien du fichier est manquant.'); return; }
+  try {
+    const source = typeof attachment === 'string' ? { url } : attachment;
+    const normalizedKind = ['image', 'video', 'audio'].includes(mediaKind) ? mediaKind : 'document';
+    const fileName = safeAttachmentFileName({ ...source, kind: normalizedKind });
+    const cacheDir = FileSystem.cacheDirectory;
+    if (!cacheDir) throw new Error('Le dossier temporaire de téléchargement est indisponible.');
+    const localUri = `${cacheDir}${Date.now()}-${fileName}`;
+    const result = await FileSystem.downloadAsync(url, localUri);
+    if (result.status && (result.status < 200 || result.status >= 300)) throw new Error(`Téléchargement refusé (${result.status}).`);
+
+    if (normalizedKind === 'image' || normalizedKind === 'video') {
+      const permission = await MediaLibrary.requestPermissionsAsync();
+      if (permission.granted) {
+        await MediaLibrary.saveToLibraryAsync(result.uri);
+        Alert.alert('Téléchargement terminé', normalizedKind === 'image' ? 'La photo a été enregistrée dans ta galerie.' : 'La vidéo a été enregistrée dans ta galerie.');
+        return;
+      }
+    }
+
+    if (await Sharing.isAvailableAsync()) {
+      const mimeType = source.mimeType || source.mimetype || (normalizedKind === 'image' ? 'image/jpeg' : normalizedKind === 'video' ? 'video/mp4' : normalizedKind === 'audio' ? 'audio/mpeg' : 'application/octet-stream');
+      await Sharing.shareAsync(result.uri, { mimeType, dialogTitle: fileName, UTI: normalizedKind === 'image' ? 'public.image' : normalizedKind === 'video' ? 'public.movie' : normalizedKind === 'audio' ? 'public.audio' : 'public.data' });
+    } else {
+      Alert.alert('Fichier téléchargé', `Le fichier « ${fileName} » est disponible dans le stockage temporaire de l’application.`);
+    }
+  } catch (error) {
+    Alert.alert('Téléchargement impossible', error?.message || 'Impossible de télécharger ce fichier. Vérifie ta connexion puis réessaie.');
+  }
+};
+
+const safeAttachmentFileName = (attachment = {}) => {
+  let name = String(attachment.name || attachment.filename || '').trim();
+  if (!name) {
+    try { name = decodeURIComponent(new URL(attachment.url).pathname.split('/').pop() || 'document'); }
+    catch { name = 'document'; }
+  }
+  name = name.replace(/[\\/:*?\"<>|]/g, '_').replace(/[. ]+$/, '').trim() || 'document';
+  // Preserve the filename shown in the chat and restore a missing extension from URL/MIME.
+  if (!/\.[a-z0-9]{1,10}$/i.test(name)) {
+    let ext = '';
+    try { ext = new URL(attachment.url).pathname.split('/').pop().match(/\.([a-z0-9]{1,10})$/i)?.[0] || ''; } catch {}
+    const mimeMap = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp', 'video/mp4': '.mp4', 'video/quicktime': '.mov', 'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/aac': '.aac', 'audio/wav': '.wav', 'audio/ogg': '.ogg', 'text/plain': '.txt', 'application/pdf': '.pdf', 'application/msword': '.doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx', 'application/zip': '.zip', 'application/json': '.json' };
+    name += ext || mimeMap[String(attachment.mimeType || attachment.mimetype || '').toLowerCase()] || '';
+  }
+  return name;
+};
 
 const idOf = (value) => (typeof value === 'string' ? value : value?._id);
 const MAX_VOICE_DURATION_MS = 2 * 60 * 1000;
@@ -69,7 +122,7 @@ function AudioMessage({ uri, mine, colors }) {
   );
 }
 
-function VideoAttachment({ uri, mine, colors }) {
+function VideoAttachment({ uri, mine, colors, attachment }) {
   const player = useVideoPlayer(uri, (instance) => { instance.loop = false; });
   return (
     <View style={{ width: 240, marginBottom: 8, overflow: 'hidden', borderRadius: 11, backgroundColor: '#111' }}>
@@ -77,6 +130,7 @@ function VideoAttachment({ uri, mine, colors }) {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: mine ? 'rgba(255,255,255,0.12)' : colors.background }}>
         <Ionicons name="videocam-outline" size={15} color={mine ? colors.onPrimary : colors.primary} />
         <Text numberOfLines={1} style={{ flex: 1, color: mine ? colors.onPrimary : colors.text, fontSize: 11 }}>Vidéo</Text>
+        <Pressable onPress={() => downloadAndShareAttachment({ ...(attachment || {}), url: uri, name: attachment?.name || 'video.mp4', mimeType: attachment?.mimeType || 'video/mp4' }, 'video')} accessibilityRole="button" accessibilityLabel="Télécharger la vidéo"><Ionicons name="download-outline" size={19} color={mine ? colors.onPrimary : colors.primary} /></Pressable>
       </View>
     </View>
   );
@@ -770,12 +824,12 @@ export default function ConversationScreen() {
               </View>
             </View>;
           })() : null}
-          {item.image ? <Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10, marginBottom: item.text ? 8 : 0 }} resizeMode="cover" /> : null}
-          {item.audio ? <AudioMessage uri={item.audio} mine={mine} colors={c} /> : null}
+          {item.image ? <View style={{ marginBottom: item.text ? 8 : 0 }}><Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10 }} resizeMode="cover" /><Pressable onPress={() => downloadAndShareAttachment({ url: item.image, name: 'photo.jpg', mimeType: 'image/jpeg' }, 'image')} accessibilityRole="button" accessibilityLabel="Télécharger la photo" style={{ alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, marginTop: 5, borderRadius: 16, backgroundColor: mine ? 'rgba(255,255,255,0.16)' : c.background }}><Ionicons name="download-outline" size={16} color={mine ? c.onPrimary : c.primary} /><Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700' }}>Télécharger la photo</Text></Pressable></View> : null}
+          {item.audio ? <View><AudioMessage uri={item.audio} mine={mine} colors={c} /><Pressable onPress={() => downloadAndShareAttachment({ url: item.audio, name: 'message-vocal.m4a', mimeType: 'audio/mp4' }, 'audio')} accessibilityRole="button" accessibilityLabel="Télécharger le message vocal" style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 5, marginTop: 4, borderRadius: 14, backgroundColor: mine ? 'rgba(255,255,255,0.16)' : c.background }}><Ionicons name="download-outline" size={15} color={mine ? c.onPrimary : c.primary} /><Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700' }}>Télécharger l’audio</Text></Pressable></View> : null}
           {item.attachment?.url ? (getAttachmentKind(item.attachment) === 'video' ? (
-            <VideoAttachment uri={item.attachment.url} mine={mine} colors={c} />
+            <VideoAttachment uri={item.attachment.url} mine={mine} colors={c} attachment={item.attachment} />
           ) : (
-            <Pressable onPress={() => Linking.openURL(item.attachment.url).catch(() => Alert.alert('Ouverture impossible', 'Impossible d’ouvrir ce document.'))} accessibilityRole="button" accessibilityLabel={`Ouvrir le document ${item.attachment.name || ''}`} style={{ width: 240, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 11, borderRadius: 11, backgroundColor: mine ? 'rgba(255,255,255,0.14)' : c.background, borderWidth: 1, borderColor: mine ? 'rgba(255,255,255,0.2)' : c.border, marginBottom: item.text ? 8 : 0 }}>
+            <Pressable onPress={() => downloadAndShareAttachment(item.attachment)} accessibilityRole="button" accessibilityLabel={`Ouvrir le document ${item.attachment.name || ''}`} style={{ width: 240, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 11, borderRadius: 11, backgroundColor: mine ? 'rgba(255,255,255,0.14)' : c.background, borderWidth: 1, borderColor: mine ? 'rgba(255,255,255,0.2)' : c.border, marginBottom: item.text ? 8 : 0 }}>
               <View style={{ width: 42, height: 48, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: mine ? 'rgba(255,255,255,0.16)' : c.surface }}>
                 <Ionicons name="document-text" size={25} color={mine ? c.onPrimary : c.primary} />
               </View>
