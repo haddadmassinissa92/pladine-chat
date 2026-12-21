@@ -589,7 +589,20 @@ export default function MessageBubble({
             {msg.attachment?.url && msg.attachment.kind === "video" && (
               <div className="mb-2">
                 <video ref={videoRef} controls playsInline preload="auto" src={`/api/messages/download/${msg._id}?inline=true`} className="max-w-full max-h-80 rounded-lg mb-1" onError={(event) => console.error("Échec de lecture vidéo PladiChat:", event.currentTarget.error, msg.attachment?.url)} />
-                <div className="flex items-center gap-3"><button type="button" onClick={() => { const video = videoRef.current; if (!video) return; if (video.requestFullscreen) void video.requestFullscreen(); else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); }} className="text-xs font-semibold text-accent-600 hover:underline">Plein écran</button><button type="button" onClick={handleAttachmentDownload} className="text-xs font-semibold text-accent-600 hover:underline">Télécharger la vidéo ({msg.attachment.name})</button></div>
+                <div className="flex items-center gap-3"><button
+  type="button"
+  onClick={() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (video.requestFullscreen) {
+      void video.requestFullscreen();
+    }
+  }}
+  className="text-xs font-semibold text-accent-600 hover:underline"
+>
+  Plein écran
+</button><button type="button" onClick={handleAttachmentDownload} className="text-xs font-semibold text-accent-600 hover:underline">Télécharger la vidéo ({msg.attachment.name})</button></div>
               </div>
             )}
             {msg.attachment?.url && msg.attachment.kind !== "video" && msg.attachment.kind !== "image" && msg.attachment.kind !== "audio" && (
@@ -1194,7 +1207,11 @@ export default function MessageBubble({
             <button type="button" onClick={() => { if (attachmentPreview.url) URL.revokeObjectURL(attachmentPreview.url); setAttachmentPreview(null); setPreviewError(""); }} aria-label="Fermer l'aperçu"><X size={26} /></button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto rounded-lg bg-white text-black">
-            {previewLoading ? <div className="p-6 text-center">Chargement de l'aperçu…</div> : previewError ? <div className="p-6 text-center">{previewError}</div> : attachmentPreview.text !== undefined ? <pre className="whitespace-pre-wrap break-words p-4 text-sm">{attachmentPreview.text}</pre> : attachmentPreview.mime === "application/pdf" ? <iframe title={attachmentPreview.name} src={attachmentPreview.url} className="h-full min-h-[70vh] w-full" /> : attachmentPreview.office ? <iframe title={attachmentPreview.name} src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(msg.attachment?.url || "")}`} className="h-full min-h-[70vh] w-full" /> : <div className="p-6 text-center">L'aperçu intégré n'est pas disponible pour ce format. Télécharge le fichier pour l'ouvrir.</div>}
+            {previewLoading ? (<div className="p-6 text-center">Chargement de l&apos;aperçu</div>) : previewError ? (<div className="p-6 text-center">{previewError}</div>) : attachmentPreview.text !== undefined ? (<pre className="whitespace-pre-wrap break-words p-4 text-sm">{attachmentPreview.text}</pre>) : attachmentPreview.mime === "application/pdf" ? (<iframe title={attachmentPreview.name} src={attachmentPreview.url} className="h-full min-h-[70vh] w-full"/>) : attachmentPreview.office ? (<iframe title={attachmentPreview.name}
+                src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(msg.attachment?.url || "")}`} className="h-full min-h-[70vh] w-full"/>) : (<div className="p-6 text-center">L&apos;aperçu intégré n&apos;est pas disponible pour ce format.
+                Télécharge le fichier pour l&apos;ouvrir.
+              </div>
+            )}
           </div>
           <div className="pt-3 text-right"><button type="button" onClick={handleAttachmentDownload} className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black">Télécharger</button></div>
         </div>
