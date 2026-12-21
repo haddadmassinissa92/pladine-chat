@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useRouter } from 'expo-router';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ActionButton, Field, Heading, Notice, Page } from '../../src/components/ui';
 import { LegalConsentText } from '../../src/components/LegalLinks';
@@ -92,12 +92,8 @@ export default function SignupScreen() {
           </View>
           <Notice>{error}</Notice>
           <ActionButton title="Créer mon compte" onPress={submit} loading={busy} disabled={!username.trim() || !email.trim() || !password || !accepted} />
-          <Link href="/(auth)/login" asChild>
-            <Pressable accessibilityRole="link" hitSlop={8}>
-              <Text style={{ color: c.primary, textAlign: 'center', fontWeight: '700' }}>
-                J'ai déjà un compte
-              </Text>
-            </Pressable>
+          <Link href="/(auth)/login" style={{ color: c.primary, textAlign: 'center', fontWeight: '700' }}>
+            J'ai déjà un compte
           </Link>
         </ScrollView>
       </KeyboardAvoidingView>

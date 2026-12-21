@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useRouter } from 'expo-router';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { ActionButton, BrandLogo, Field, Heading, Notice, Page } from '../../src/components/ui';
 import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
@@ -62,12 +62,8 @@ export default function LoginScreen() {
             />
             <Notice>{error || bootstrapError}</Notice>
             <ActionButton title="Se connecter" onPress={submit} loading={busy} disabled={!email.trim() || !password} />
-            <Link href="/(auth)/signup" asChild>
-              <Pressable accessibilityRole="link" hitSlop={8}>
-                <Text style={{ color: c.primary, textAlign: 'center', fontWeight: '700' }}>
-                  Créer un compte
-                </Text>
-              </Pressable>
+            <Link href="/(auth)/signup" style={{ color: c.primary, textAlign: 'center', fontWeight: '700' }}>
+              Créer un compte
             </Link>
           </View>
         </ScrollView>

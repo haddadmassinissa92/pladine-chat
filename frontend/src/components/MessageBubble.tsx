@@ -1,7 +1,7 @@
 "use client";
 
 // Import des hooks React et des composants nécessaires
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import { useChatStore } from "@/store/useChatStore";
@@ -9,7 +9,7 @@ import { useAuthStore } from "@/store/useAuthStore";
 import EmojiPicker from "./EmojiPicker";
 import MessageTranslation from "./MessageTranslation";
 import Avatar from "./Avatar";
-import { SmilePlus, Plus, X, Check, CheckCheck, Forward, Reply, MoreHorizontal, Pin, Flag, Copy, Pencil, Trash2 } from "lucide-react";
+import { SmilePlus, Plus, X, Check, CheckCheck, Forward, Reply, MoreHorizontal, Pin, Flag, Copy, Pencil, Trash2, Image as ImageIcon, Video, FileText, Link2, Mic } from "lucide-react";
 import { axiosInstance } from "@/lib/axios";
 
 // Type volontairement souple : couvre à la fois la forme d'un contact
@@ -92,17 +92,6 @@ function formatEditDateTime(dateString: string): string {
 function getReactionUserId(user: Reaction["user"]): string {
   return typeof user === "object" ? user._id : user;
 }
-
-const QuoteTypeIcon = ({ type }: { type: "image" | "video" | "audio" | "document" | "link" }) => {
-  const paths: Record<string, ReactNode> = {
-    image: <><rect x="3" y="3" width="18" height="18" rx="3" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" /></>,
-    video: <><rect x="3" y="5" width="13" height="14" rx="2" /><path d="m16 10 5-3v10l-5-3z" /></>,
-    audio: <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" /></>,
-    document: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8m-8 4h8" /></>,
-    link: <><path d="M10 13a5 5 0 0 0 7.1 0l3-3A5 5 0 0 0 13 2.9l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.1 0l-3 3A5 5 0 0 0 11 21.1l1.7-1.7" /></>,
-  };
-  return <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">{paths[type]}</svg>;
-};
 
 export default function MessageBubble({
   msg,
@@ -449,7 +438,7 @@ export default function MessageBubble({
       const blobUrl = URL.createObjectURL(response.data);
       const link = document.createElement("a");
       link.href = blobUrl;
-      link.download = msg.attachment?.name || "piece-jointe";
+      link.download = msg.attachment?.name || (msg.image ? `photo-${msg._id}.jpg` : msg.audio ? `audio-${msg._id}.m4a` : "piece-jointe");
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -531,17 +520,17 @@ export default function MessageBubble({
               const quotedUrl = quoted.linkPreview?.url || (quotedText.match(/https?:\/\/[^\s]+/i)?.[0] ?? "");
               const isVideo = attachmentKind === "video" || /\.(mp4|mov|webm|m4v)(?:\?|$)/i.test(quoted.attachment?.name || "");
               const isDocument = Boolean(quoted.attachment?.name) && !isVideo && attachmentKind !== "audio";
-              let quoteIconType: "image" | "video" | "audio" | "document" | "link" | null = null;
+              let QuoteIcon = null;
               let quoteLabel = "";
               let quoteContent = quotedText;
-              if (quoted.image) { quoteIconType = "image"; quoteLabel = "Image"; quoteContent = ""; }
-              else if (isVideo) { quoteIconType = "video"; quoteLabel = "Vidéo"; quoteContent = quoted.attachment?.name || ""; }
-              else if (quoted.audio || attachmentKind === "audio") { quoteIconType = "audio"; quoteLabel = "Message vocal"; quoteContent = ""; }
-              else if (isDocument) { quoteIconType = "document"; quoteLabel = "Document"; quoteContent = quoted.attachment?.name || ""; }
-              else if (quoted.linkPreview || quotedUrl) { quoteIconType = "link"; quoteLabel = "Lien"; quoteContent = quoted.linkPreview?.title || quotedUrl || quotedText; }
+              if (quoted.image) { QuoteIcon = ImageIcon; quoteLabel = "Image"; quoteContent = ""; }
+              else if (isVideo) { QuoteIcon = Video; quoteLabel = "Vidéo"; quoteContent = quoted.attachment?.name || ""; }
+              else if (quoted.audio || attachmentKind === "audio") { QuoteIcon = Mic; quoteLabel = "Message vocal"; quoteContent = ""; }
+              else if (isDocument) { QuoteIcon = FileText; quoteLabel = "Document"; quoteContent = quoted.attachment?.name || ""; }
+              else if (quoted.linkPreview || quotedUrl) { QuoteIcon = Link2; quoteLabel = "Lien"; quoteContent = quoted.linkPreview?.title || quotedUrl || quotedText; }
               return (
                 <div className="text-xs opacity-75 border-l-2 pl-2 mb-1 truncate flex items-center gap-1.5 min-w-0" title={quoteContent || quoteLabel || "Message"}>
-                  {quoteIconType ? <QuoteTypeIcon type={quoteIconType} /> : null}
+                  {QuoteIcon ? <QuoteIcon size={13} className="shrink-0" /> : null}
                   {quoteLabel ? <span className="font-semibold shrink-0">{quoteLabel}</span> : null}
                   {quoteContent ? <span className="truncate">{quoteLabel ? `· ${quoteContent}` : quoteContent}</span> : (!quoteLabel ? <span>Message</span> : null)}
                 </div>
@@ -562,6 +551,7 @@ export default function MessageBubble({
                 onClick={handleImageClick}
                 className="rounded-lg mb-1 max-w-full h-auto cursor-zoom-in"
               />
+              <button type="button" onClick={handleAttachmentDownload} className="mb-2 block text-xs font-semibold text-accent-600 hover:underline">Télécharger l’image</button>
             )}
 
             {msg.attachment?.url && msg.attachment.kind === "video" && (

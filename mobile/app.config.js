@@ -1,37 +1,61 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+// Expo fournit ici la configuration normalisée provenant de app.json.
 module.exports = ({ config }) => {
-  config.plugins = [
-    ...(config.plugins || []),
-    "expo-video",
-    "expo-status-bar",
-    "expo-document-picker",
-    "expo-image-picker",
-    "expo-notifications",
-    "expo-font",
-    "expo-asset",
+  const plugins = [
+    'expo-router',
+    'expo-status-bar',
+    'expo-secure-store',
     [
-      'expo-media-library',
+      'expo-image-picker',
       {
-        granularPermissions: ['photo', 'video'],
-        photosPermission: 'PladiChat doit accéder aux photos pour enregistrer les images.',
-        savePhotosPermission: 'PladiChat doit pouvoir enregistrer les images et vidéos.'
-      }
+        photosPermission: 'PladiChat accède à tes photos pour les envoyer dans une conversation.',
+      },
     ],
+    "expo-video",
+    [
+      'expo-audio',
+      {
+        microphonePermission: 'PladiChat utilise le microphone pour enregistrer des messages vocaux.',
+        enableBackgroundPlayback: false,
+        enableBackgroundRecording: false,
+      },
+    ],
+    [
+      'expo-notifications',
+      {
+        color: '#4f46e5',
+      },
+    ],
+    'expo-dev-client',
+    [
+      'expo-file-system',
+      {
+        supportsOpeningDocumentsInPlace: true,
+        enableFileSharing: true,
+      },
+    ],
+    'expo-document-picker',
+    'expo-sharing',
   ];
 
   const googleServicesFile = './google-services.json';
   const firebaseConfigPath = path.join(__dirname, googleServicesFile);
+  const hasFirebaseConfig = fs.existsSync(firebaseConfigPath);
 
-  if (fs.existsSync(firebaseConfigPath)) {
-    config.android = config.android || {};
-    config.android.googleServicesFile = googleServicesFile;
-  } else if (process.env.EAS_BUILD_PROFILE) {
+  if (!hasFirebaseConfig && process.env.EAS_BUILD_PROFILE) {
     throw new Error(
-      'Build Android annulé : mobile/google-services.json est requis. Télécharge ce fichier depuis Firebase pour com.pladichat.mobile et place-le dans le dossier mobile.'
+      'Build Android annulé : mobile/google-services.json est requis. Télécharge ce fichier depuis Firebase pour com.pladichat.mobile et place-le dans le dossier mobile.',
     );
   }
 
-  return config;
+  return {
+    ...config,
+    plugins,
+    android: {
+      ...config.android,
+      ...(hasFirebaseConfig ? { googleServicesFile } : {}),
+    },
+  };
 };

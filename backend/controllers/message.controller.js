@@ -738,8 +738,15 @@ exports.sendMessage = async (req, res) => {
 // Téléchargement protégé d'une pièce jointe avec conservation du nom et de l'extension d'origine.
 exports.downloadAttachment = async (req, res) => {
   try {
-    const message = await Message.findById(req.params.id).select("sender receiver group attachment pendingApproval");
-    if (!message?.attachment?.url) return res.status(404).json({ message: "Pièce jointe introuvable." });
+    const message = await Message.findById(req.params.id).select("sender receiver group attachment image audio pendingApproval");
+    if (!message) return res.status(404).json({ message: "Message introuvable." });
+
+    // Les images et audios sont stockés dans les champs dédiés image/audio,
+    // tandis que les documents et vidéos utilisent attachment.url.
+    const mediaType = message.attachment?.url ? "attachment" : message.image ? "image" : message.audio ? "audio" : null;
+    const sourceUrl = mediaType === "attachment" ? message.attachment.url : mediaType === "image" ? message.image : mediaType === "audio" ? message.audio : "";
+    if (!sourceUrl) return res.status(404).json({ message: "Média introuvable." });
+
     const userId = req.user._id.toString();
     let authorized = message.sender.toString() === userId || (message.receiver && message.receiver.toString() === userId);
     if (message.group) {
@@ -747,24 +754,34 @@ exports.downloadAttachment = async (req, res) => {
       authorized = authorized || Boolean(group?.members.some((member) => member.toString() === userId));
       if (message.pendingApproval && message.sender.toString() !== userId) authorized = false;
     }
-    if (!authorized) return res.status(403).json({ message: "Tu n'es pas autorisé à télécharger cette pièce jointe." });
+    if (!authorized) return res.status(403).json({ message: "Tu n'es pas autorisé à télécharger ce média." });
 
-    const upstream = await fetch(message.attachment.url);
+    const upstream = await fetch(sourceUrl);
     if (!upstream.ok) throw new Error(`Cloudinary download failed (${upstream.status})`);
     const bytes = Buffer.from(await upstream.arrayBuffer());
-    const filename = String(message.attachment.name || "piece-jointe")
-      .replace(/[\r\n\u0000-\u001f\u007f]/g, "_").replace(/[\\/]/g, "_").slice(0, 180);
+    const upstreamMime = String(upstream.headers.get("content-type") || "application/octet-stream").split(";")[0].trim();
+    const mimeType = mediaType === "attachment" ? (message.attachment.mimeType || upstreamMime) : upstreamMime;
+    let filename = mediaType === "attachment" ? (message.attachment.name || "piece-jointe") : mediaType === "image" ? "photo" : "audio";
+    if (mediaType !== "attachment") {
+      let extension = "";
+      try { extension = path.extname(new URL(sourceUrl).pathname).slice(0, 12); } catch (_) {}
+      if (!extension || !/^\.[a-z0-9]{1,10}$/i.test(extension)) {
+        extension = mediaType === "image" ? (mimeType.toLowerCase().includes("png") ? ".png" : mimeType.toLowerCase().includes("webp") ? ".webp" : mimeType.toLowerCase().includes("gif") ? ".gif" : ".jpg") : (mimeType.toLowerCase().includes("mpeg") ? ".mp3" : mimeType.toLowerCase().includes("wav") ? ".wav" : ".m4a");
+      }
+      filename += `-${message._id}${extension}`;
+    }
+    filename = String(filename).replace(/[\r\n\u0000-\u001f\u007f]/g, "_").replace(/[\\/]/g, "_").slice(0, 180);
     const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
     const fallbackName = filename.replace(/[^\x20-\x7E]|["\\;]/g, "_");
-    res.setHeader("Content-Type", message.attachment.mimeType || "application/octet-stream");
+    res.setHeader("Content-Type", mimeType || "application/octet-stream");
     res.setHeader("Content-Length", bytes.length);
     res.setHeader("Content-Disposition", `attachment; filename="${fallbackName}"; filename*=UTF-8''${encoded}`);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "private, no-store");
     return res.status(200).send(bytes);
   } catch (error) {
-    logger.error({ err: error }, "Erreur lors du téléchargement d'une pièce jointe");
-    return res.status(502).json({ message: "Impossible de télécharger ce fichier pour le moment." });
+    logger.error({ err: error }, "Erreur lors du téléchargement d'un média");
+    return res.status(502).json({ message: "Impossible de télécharger ce média pour le moment." });
   }
 };
 

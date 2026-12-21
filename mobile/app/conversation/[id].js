@@ -7,7 +7,6 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import * as MediaLibrary from 'expo-media-library/legacy';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as SecureStore from 'expo-secure-store';
 import {
@@ -20,62 +19,12 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api, getErrorMessage } from '../../src/api/client';
+import { API_URL, api, getErrorMessage } from '../../src/api/client';
 import { fetchAllContacts } from '../../src/api/contacts';
 import { Avatar, Card, Notice } from '../../src/components/ui';
 import MessageTranslation from '../../src/components/MessageTranslation';
 import { useAuthStore } from '../../src/store/auth';
 import { useTheme } from '../../src/theme';
-
-const downloadAndShareAttachment = async (attachment, mediaKind = 'document') => {
-  const url = typeof attachment === 'string' ? attachment : attachment?.url;
-  if (!url) { Alert.alert('Téléchargement impossible', 'Le lien du fichier est manquant.'); return; }
-  try {
-    const source = typeof attachment === 'string' ? { url } : attachment;
-    const normalizedKind = ['image', 'video', 'audio'].includes(mediaKind) ? mediaKind : 'document';
-    const fileName = safeAttachmentFileName({ ...source, kind: normalizedKind });
-    const cacheDir = FileSystem.cacheDirectory;
-    if (!cacheDir) throw new Error('Le dossier temporaire de téléchargement est indisponible.');
-    const localUri = `${cacheDir}${Date.now()}-${fileName}`;
-    const result = await FileSystem.downloadAsync(url, localUri);
-    if (result.status && (result.status < 200 || result.status >= 300)) throw new Error(`Téléchargement refusé (${result.status}).`);
-
-    if (normalizedKind === 'image' || normalizedKind === 'video') {
-      const permission = await MediaLibrary.requestPermissionsAsync(false, ['photo', 'video']);
-      if (permission.granted) {
-        await MediaLibrary.saveToLibraryAsync(result.uri);
-        Alert.alert('Téléchargement terminé', normalizedKind === 'image' ? 'La photo a été enregistrée dans ta galerie.' : 'La vidéo a été enregistrée dans ta galerie.');
-        return;
-      }
-    }
-
-    if (await Sharing.isAvailableAsync()) {
-      const mimeType = source.mimeType || source.mimetype || (normalizedKind === 'image' ? 'image/jpeg' : normalizedKind === 'video' ? 'video/mp4' : normalizedKind === 'audio' ? 'audio/mpeg' : 'application/octet-stream');
-      await Sharing.shareAsync(result.uri, { mimeType, dialogTitle: fileName, UTI: normalizedKind === 'image' ? 'public.image' : normalizedKind === 'video' ? 'public.movie' : normalizedKind === 'audio' ? 'public.audio' : 'public.data' });
-    } else {
-      Alert.alert('Fichier téléchargé', `Le fichier « ${fileName} » est disponible dans le stockage temporaire de l’application.`);
-    }
-  } catch (error) {
-    Alert.alert('Téléchargement impossible', error?.message || 'Impossible de télécharger ce fichier. Vérifie ta connexion puis réessaie.');
-  }
-};
-
-const safeAttachmentFileName = (attachment = {}) => {
-  let name = String(attachment.name || attachment.filename || '').trim();
-  if (!name) {
-    try { name = decodeURIComponent(new URL(attachment.url).pathname.split('/').pop() || 'document'); }
-    catch { name = 'document'; }
-  }
-  name = name.replace(/[\\/:*?\"<>|]/g, '_').replace(/[. ]+$/, '').trim() || 'document';
-  // Preserve the filename shown in the chat and restore a missing extension from URL/MIME.
-  if (!/\.[a-z0-9]{1,10}$/i.test(name)) {
-    let ext = '';
-    try { ext = new URL(attachment.url).pathname.split('/').pop().match(/\.([a-z0-9]{1,10})$/i)?.[0] || ''; } catch {}
-    const mimeMap = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp', 'video/mp4': '.mp4', 'video/quicktime': '.mov', 'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/aac': '.aac', 'audio/wav': '.wav', 'audio/ogg': '.ogg', 'text/plain': '.txt', 'application/pdf': '.pdf', 'application/msword': '.doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx', 'application/zip': '.zip', 'application/json': '.json' };
-    name += ext || mimeMap[String(attachment.mimeType || attachment.mimetype || '').toLowerCase()] || '';
-  }
-  return name;
-};
 
 const idOf = (value) => (typeof value === 'string' ? value : value?._id);
 const MAX_VOICE_DURATION_MS = 2 * 60 * 1000;
@@ -122,7 +71,7 @@ function AudioMessage({ uri, mine, colors }) {
   );
 }
 
-function VideoAttachment({ uri, mine, colors, attachment }) {
+function VideoAttachment({ uri, mine, colors }) {
   const player = useVideoPlayer(uri, (instance) => { instance.loop = false; });
   return (
     <View style={{ width: 240, marginBottom: 8, overflow: 'hidden', borderRadius: 11, backgroundColor: '#111' }}>
@@ -130,7 +79,6 @@ function VideoAttachment({ uri, mine, colors, attachment }) {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: mine ? 'rgba(255,255,255,0.12)' : colors.background }}>
         <Ionicons name="videocam-outline" size={15} color={mine ? colors.onPrimary : colors.primary} />
         <Text numberOfLines={1} style={{ flex: 1, color: mine ? colors.onPrimary : colors.text, fontSize: 11 }}>Vidéo</Text>
-        <Pressable onPress={() => downloadAndShareAttachment({ ...(attachment || {}), url: uri, name: attachment?.name || 'video.mp4', mimeType: attachment?.mimeType || 'video/mp4' }, 'video')} accessibilityRole="button" accessibilityLabel="Télécharger la vidéo"><Ionicons name="download-outline" size={19} color={mine ? colors.onPrimary : colors.primary} /></Pressable>
       </View>
     </View>
   );
@@ -141,6 +89,142 @@ function getAttachmentKind(attachment) {
   const name = String(attachment?.name || attachment?.filename || '').toLowerCase();
   if (mime.startsWith('video/') || attachment?.kind === 'video' || /\.(mp4|mov|m4v|webm|3gp|mkv)$/.test(name)) return 'video';
   return 'document';
+}
+
+const MIME_EXTENSION = {
+  'application/pdf': '.pdf',
+  'application/msword': '.doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.ms-excel': '.xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'application/vnd.ms-powerpoint': '.ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+  'text/plain': '.txt',
+  'text/csv': '.csv',
+  'application/zip': '.zip',
+  'application/x-rar-compressed': '.rar',
+  'application/vnd.rar': '.rar',
+  'application/7z': '.7z',
+  'application/x-7z-compressed': '.7z',
+  'application/json': '.json',
+  'application/rtf': '.rtf',
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'video/mp4': '.mp4',
+  'video/quicktime': '.mov',
+  'video/webm': '.webm',
+  'audio/mpeg': '.mp3',
+  'audio/mp4': '.m4a',
+  'audio/aac': '.aac',
+  'audio/wav': '.wav',
+  'audio/ogg': '.ogg',
+};
+
+const safeAttachmentFileName = (attachment = {}) => {
+  let name = getAttachmentDisplayName(attachment);
+  name = name.replace(/[\\/:*?\"<>|]/g, '_').replace(/[. ]+$/, '').trim() || 'document';
+  // Garantit que les TXT et autres fichiers ont une extension exploitable.
+  if (!/\.[a-z0-9]{1,10}$/i.test(name)) {
+    const mime = String(attachment?.mimeType || '').split(';')[0].trim().toLowerCase();
+    const extension = MIME_EXTENSION[mime] || '';
+    if (extension) name += extension;
+  }
+  return name;
+};
+
+async function downloadAndSaveMessageMedia(message) {
+  const attachment = message?.attachment;
+  const sourceUrl = attachment?.url || message?.image || message?.audio;
+  if (!sourceUrl || !message?._id) {
+    Alert.alert('Téléchargement impossible', 'Le lien ou l’identifiant du message est manquant.');
+    return;
+  }
+
+  try {
+    const mimeType = String(
+      attachment?.mimeType || (message.image ? 'image/jpeg' : message.audio ? 'audio/mp4' : 'application/octet-stream'),
+    ).split(';')[0].trim().toLowerCase();
+    let fileName = attachment
+      ? safeAttachmentFileName(attachment)
+      : message.image
+        ? `photo-${Date.now()}${MIME_EXTENSION[mimeType] || '.jpg'}`
+        : `audio-${Date.now()}${MIME_EXTENSION[mimeType] || '.m4a'}`;
+    fileName = fileName.replace(/[\\/:*?\"<>|]/g, '_').replace(/[. ]+$/, '').trim() || 'piece-jointe';
+
+    const cacheDir = FileSystem.cacheDirectory;
+    if (!cacheDir) throw new Error('Le dossier temporaire de téléchargement est indisponible.');
+    const downloadUri = `${cacheDir}pladichat-${Date.now()}-${fileName}`;
+
+    // Tous les médias passent par la route backend authentifiée :
+    // documents, vidéos, photos et audios bénéficient du même contrôle d'accès.
+    const downloadUrl = `${API_URL}/messages/download/${message._id}`;
+    const token = await SecureStore.getItemAsync('pladichat.access-token');
+    if (!token) throw new Error('Session expirée : reconnecte-toi puis réessaie.');
+    const headers = { Authorization: `Bearer ${token}` };
+    const result = await FileSystem.downloadAsync(downloadUrl, downloadUri, { headers });
+    if (result.status < 200 || result.status >= 300) {
+      throw new Error(`Téléchargement refusé (${result.status}).`);
+    }
+
+    if (Platform.OS === 'android') {
+      // Android n'exige pas MediaLibrary/audio permissions : l'utilisateur
+      // choisit lui-même le dossier de destination via Storage Access Framework.
+      const folderPermission = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+      if (!folderPermission.granted || !folderPermission.directoryUri) {
+        Alert.alert('Téléchargement annulé', 'Aucun dossier de destination n’a été choisi.');
+        return;
+      }
+      const nameWithoutExtension = fileName.replace(/\\.[a-z0-9]{1,10}$/i, '') || 'piece-jointe';
+      const savedUri = await FileSystem.StorageAccessFramework.createFileAsync(
+        folderPermission.directoryUri,
+        nameWithoutExtension,
+        mimeType,
+      );
+      const base64 = await FileSystem.readAsStringAsync(result.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      await FileSystem.writeAsStringAsync(savedUri, base64, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      Alert.alert('Téléchargement terminé', `Fichier enregistré : ${fileName}`);
+      return;
+    }
+
+    if (await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(result.uri, {
+        mimeType,
+        dialogTitle: fileName,
+        UTI: 'public.data',
+      });
+    } else {
+      Alert.alert('Fichier téléchargé', `« ${fileName} » est dans le cache de PladiChat, mais le partage/ouverture n'est pas disponible sur cet appareil.`);
+    }
+  } catch (error) {
+    Alert.alert('Téléchargement impossible', error?.message || 'Impossible de télécharger ce fichier. Vérifie ta connexion puis réessaie.');
+  }
+}
+
+function getAttachmentDisplayName(attachment) {
+  const mimeType = String(attachment?.mimeType || '').split(';')[0].trim().toLowerCase();
+  let name = String(attachment?.name || attachment?.filename || attachment?.originalName || '').trim();
+
+  // Certains anciens messages n'ont pas de nom enregistré : récupérer le nom depuis l'URL.
+  if (!name && attachment?.url) {
+    try {
+      const pathname = new URL(attachment.url).pathname;
+      name = decodeURIComponent(pathname.split('/').filter(Boolean).pop() || '');
+    } catch (_) {
+      name = String(attachment.url).split('?')[0].split('/').pop() || '';
+    }
+  }
+
+  // Cloudinary peut fournir un identifiant sans extension ; le MIME permet alors de la retrouver.
+  const extension = MIME_EXTENSION[mimeType] || (mimeType.startsWith('video/') ? '.mp4' : '');
+  if (!name) name = `document${extension}`;
+  else if (!/\.[a-z0-9]{1,8}$/i.test(name) && extension) name += extension;
+  return name || 'Document';
 }
 
 export default function ConversationScreen() {
@@ -701,8 +785,11 @@ export default function ConversationScreen() {
     try {
       const form = new FormData();
       if (selectedMessage.text) form.append('text', selectedMessage.text);
-      if (selectedMessage.image) form.append('forwardedImage', selectedMessage.image);
-      if (selectedMessage.audio) form.append('forwardedAudio', selectedMessage.audio);
+      // Le backend attend l'ID du message source et vérifie que l'utilisateur
+      // en est un participant. Il ne faut pas lui envoyer directement une URL.
+      if (selectedMessage.image) form.append('forwardedImageMessageId', selectedMessage._id);
+      if (selectedMessage.audio) form.append('forwardedAudioMessageId', selectedMessage._id);
+      if (selectedMessage.attachment?.url) form.append('forwardedAttachmentMessageId', selectedMessage._id);
       if (isTargetGroup) form.append('groupId', target._id);
       await api.post(`/messages/send/${target._id}`, form);
       setForwardedToId(target._id);
@@ -824,19 +911,19 @@ export default function ConversationScreen() {
               </View>
             </View>;
           })() : null}
-          {item.image ? <View style={{ marginBottom: item.text ? 8 : 0 }}><Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10 }} resizeMode="cover" /><Pressable onPress={() => downloadAndShareAttachment({ url: item.image, name: 'photo.jpg', mimeType: 'image/jpeg' }, 'image')} accessibilityRole="button" accessibilityLabel="Télécharger la photo" style={{ alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, marginTop: 5, borderRadius: 16, backgroundColor: mine ? 'rgba(255,255,255,0.16)' : c.background }}><Ionicons name="download-outline" size={16} color={mine ? c.onPrimary : c.primary} /><Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700' }}>Télécharger la photo</Text></Pressable></View> : null}
-          {item.audio ? <View><AudioMessage uri={item.audio} mine={mine} colors={c} /><Pressable onPress={() => downloadAndShareAttachment({ url: item.audio, name: 'message-vocal.m4a', mimeType: 'audio/mp4' }, 'audio')} accessibilityRole="button" accessibilityLabel="Télécharger le message vocal" style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 5, marginTop: 4, borderRadius: 14, backgroundColor: mine ? 'rgba(255,255,255,0.16)' : c.background }}><Ionicons name="download-outline" size={15} color={mine ? c.onPrimary : c.primary} /><Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700' }}>Télécharger l’audio</Text></Pressable></View> : null}
+          {item.image ? <Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10, marginBottom: item.text ? 8 : 0 }} resizeMode="cover" /> : null}
+          {item.audio ? <AudioMessage uri={item.audio} mine={mine} colors={c} /> : null}
           {item.attachment?.url ? (getAttachmentKind(item.attachment) === 'video' ? (
-            <VideoAttachment uri={item.attachment.url} mine={mine} colors={c} attachment={item.attachment} />
+            <VideoAttachment uri={item.attachment.url} mine={mine} colors={c} />
           ) : (
-            <Pressable onPress={() => downloadAndShareAttachment(item.attachment)} accessibilityRole="button" accessibilityLabel={`Ouvrir le document ${item.attachment.name || ''}`} style={{ width: 240, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 11, borderRadius: 11, backgroundColor: mine ? 'rgba(255,255,255,0.14)' : c.background, borderWidth: 1, borderColor: mine ? 'rgba(255,255,255,0.2)' : c.border, marginBottom: item.text ? 8 : 0 }}>
+            <Pressable onPress={() => downloadAndSaveMessageMedia(item)} accessibilityRole="button" accessibilityLabel={`Ouvrir le document ${getAttachmentDisplayName(item.attachment)}`} style={{ width: 240, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 11, borderRadius: 11, backgroundColor: mine ? 'rgba(255,255,255,0.14)' : c.background, borderWidth: 1, borderColor: mine ? 'rgba(255,255,255,0.2)' : c.border, marginBottom: item.text ? 8 : 0 }}>
               <View style={{ width: 42, height: 48, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: mine ? 'rgba(255,255,255,0.16)' : c.surface }}>
                 <Ionicons name="document-text" size={25} color={mine ? c.onPrimary : c.primary} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text numberOfLines={2} style={{ color: mine ? c.onPrimary : c.text, fontWeight: '700', fontSize: 13 }}>{item.attachment.name || 'Document'}</Text>
+                <Text numberOfLines={2} style={{ color: mine ? c.onPrimary : c.text, fontWeight: '700', fontSize: 13 }}>{getAttachmentDisplayName(item.attachment)}</Text>
                 <Text style={{ color: mine ? c.onPrimary : c.muted, fontSize: 11, marginTop: 4 }}>{item.attachment.mimeType || 'Fichier'}{item.attachment.size ? ` · ${(item.attachment.size / 1024 / 1024).toFixed(2)} Mo` : ''}</Text>
-                <Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700', marginTop: 5 }}>Appuyer pour consulter</Text>
+                <Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700', marginTop: 5 }}>Appuyer pour télécharger ou ouvrir</Text>
               </View>
               <Ionicons name="download-outline" size={19} color={mine ? c.onPrimary : c.primary} />
             </Pressable>
@@ -1304,6 +1391,11 @@ export default function ConversationScreen() {
                     elevation: 14,
                   }}
                 >
+                  {(selectedMessage.image || selectedMessage.audio || selectedMessage.attachment?.url) ? (
+                    <Pressable onPress={() => { downloadAndSaveMessageMedia(selectedMessage); closeMessageActions(); }} style={{ paddingVertical: 11, paddingHorizontal: 10 }}>
+                      <Text style={{ color: c.text }}>Télécharger la pièce jointe</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable onPress={openForwardMessage} style={{ paddingVertical: 11, paddingHorizontal: 10 }}>
                     <Text style={{ color: c.text }}>Transférer</Text>
                   </Pressable>
