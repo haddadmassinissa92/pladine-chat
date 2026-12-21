@@ -556,7 +556,9 @@ export default function MessageBubble({
                 <button
                   type="button"
                   onClick={handleAttachmentDownload}
-                  className="mb-2 block text-xs font-semibold text-accent-600 hover:underline"
+                  className={`mb-2 block text-xs font-semibold hover:underline ${
+                    isMine ? "text-white" : "text-accent-600"
+                  }`}
                 >
                   Télécharger l’image
                 </button>
