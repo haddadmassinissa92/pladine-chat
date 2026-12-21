@@ -72,14 +72,20 @@ function AudioMessage({ uri, mine, colors }) {
 }
 
 function VideoAttachment({ uri, mine, colors }) {
-  const player = useVideoPlayer(uri, (instance) => { instance.loop = false; });
+  const playableUri = uri.includes('/video/upload/') ? uri.replace('/video/upload/', '/video/upload/f_mp4,vc_h264/') : uri;
+  const player = useVideoPlayer({ uri: playableUri, contentType: 'progressive' }, (instance) => { instance.loop = false; });
+  const [playError, setPlayError] = useState('');
   return (
-    <View style={{ width: 240, marginBottom: 8, overflow: 'hidden', borderRadius: 11, backgroundColor: '#111' }}>
-      <VideoView player={player} style={{ width: '100%', height: 180 }} nativeControls contentFit="contain" allowsFullscreen allowsPictureInPicture />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: mine ? 'rgba(255,255,255,0.12)' : colors.background }}>
+    <View style={{ width: 260, marginBottom: 8, overflow: 'hidden', borderRadius: 11, backgroundColor: '#111' }}>
+      <VideoView player={player} style={{ width: '100%', height: 190 }} nativeControls contentFit="contain" allowsFullscreen allowsPictureInPicture />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 9, paddingVertical: 7, backgroundColor: mine ? 'rgba(255,255,255,0.12)' : colors.background }}>
         <Ionicons name="videocam-outline" size={15} color={mine ? colors.onPrimary : colors.primary} />
         <Text numberOfLines={1} style={{ flex: 1, color: mine ? colors.onPrimary : colors.text, fontSize: 11 }}>Vidéo</Text>
+        <Pressable onPress={() => { try { player.play(); setPlayError(''); } catch (error) { setPlayError('Lecture impossible'); } }} accessibilityRole="button" accessibilityLabel="Lire la vidéo" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7, backgroundColor: mine ? 'rgba(255,255,255,0.18)' : colors.accent }}>
+          <Text style={{ color: mine ? colors.onPrimary : colors.primary, fontSize: 11, fontWeight: '700' }}>Lire</Text>
+        </Pressable>
       </View>
+      {playError ? <Text style={{ color: '#dc2626', padding: 6, fontSize: 11 }}>{playError}</Text> : null}
     </View>
   );
 }
@@ -157,12 +163,17 @@ async function downloadAndSaveMessageMedia(message) {
     if (!cacheDir) throw new Error('Le dossier temporaire de téléchargement est indisponible.');
     const downloadUri = `${cacheDir}pladichat-${Date.now()}-${fileName}`;
 
-    // Tous les médias passent par la route backend authentifiée :
-    // documents, vidéos, photos et audios bénéficient du même contrôle d'accès.
-    const downloadUrl = `${API_URL}/messages/download/${message._id}`;
-    const token = await SecureStore.getItemAsync('pladichat.access-token');
-    if (!token) throw new Error('Session expirée : reconnecte-toi puis réessaie.');
-    const headers = { Authorization: `Bearer ${token}` };
+    // Les documents passent par la route backend authentifiée : elle renvoie
+    // le vrai nom du fichier dans Content-Disposition et contrôle l'accès.
+    const downloadUrl = attachment
+      ? `${API_URL}/messages/download/${message._id}`
+      : sourceUrl;
+    let headers = {};
+    if (attachment) {
+      const token = await SecureStore.getItemAsync('pladichat.access-token');
+      if (!token) throw new Error('Session expirée : reconnecte-toi puis réessaie.');
+      headers = { Authorization: `Bearer ${token}` };
+    }
     const result = await FileSystem.downloadAsync(downloadUrl, downloadUri, { headers });
     if (result.status < 200 || result.status >= 300) {
       throw new Error(`Téléchargement refusé (${result.status}).`);
@@ -258,6 +269,9 @@ export default function ConversationScreen() {
   const [replyTo, setReplyTo] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
   const [selectedMessage, setSelectedMessage] = useState(null);
+  const [imagePreviewUri, setImagePreviewUri] = useState(null);
+  const [documentPreview, setDocumentPreview] = useState(null);
+  const [documentPreviewLoading, setDocumentPreviewLoading] = useState(false);
   const [messageActionPosition, setMessageActionPosition] = useState(null);
   const [showMessageEmojiKeyboard, setShowMessageEmojiKeyboard] = useState(false);
   const [showMessageMenu, setShowMessageMenu] = useState(false);
@@ -853,6 +867,28 @@ export default function ConversationScreen() {
     }
   };
 
+  const openDocumentPreview = async (message) => {
+    const attachment = message?.attachment;
+    if (!attachment?.url) return;
+    const name = getAttachmentDisplayName(attachment);
+    const mime = String(attachment.mimeType || '').split(';')[0].toLowerCase();
+    const extension = name.split('.').pop()?.toLowerCase() || '';
+    const isText = mime.startsWith('text/') || ['txt', 'csv', 'json', 'xml', 'md', 'log'].includes(extension);
+    setDocumentPreview({ name, content: '', unsupported: !isText });
+    if (!isText) return;
+    setDocumentPreviewLoading(true);
+    try {
+      const response = await fetch(attachment.url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const content = await response.text();
+      setDocumentPreview({ name, content, unsupported: false });
+    } catch (error) {
+      setDocumentPreview({ name, content: 'Impossible de charger cet aperçu. Tu peux télécharger le fichier.', unsupported: false });
+    } finally {
+      setDocumentPreviewLoading(false);
+    }
+  };
+
   const renderMessage = ({ item }) => {
     const mine = idOf(item.sender) === user?._id;
     const reactions = item.reactions || [];
@@ -911,22 +947,22 @@ export default function ConversationScreen() {
               </View>
             </View>;
           })() : null}
-          {item.image ? <Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10, marginBottom: item.text ? 8 : 0 }} resizeMode="cover" /> : null}
+          {item.image ? <Pressable onPress={() => setImagePreviewUri(item.image)} accessibilityRole="imagebutton" accessibilityLabel="Afficher la photo en plein écran"><Image source={{ uri: item.image }} style={{ width: 220, height: 180, borderRadius: 10, marginBottom: item.text ? 8 : 0 }} resizeMode="cover" /></Pressable> : null}
           {item.audio ? <AudioMessage uri={item.audio} mine={mine} colors={c} /> : null}
           {item.attachment?.url ? (getAttachmentKind(item.attachment) === 'video' ? (
             <VideoAttachment uri={item.attachment.url} mine={mine} colors={c} />
           ) : (
-            <Pressable onPress={() => downloadAndSaveMessageMedia(item)} accessibilityRole="button" accessibilityLabel={`Ouvrir le document ${getAttachmentDisplayName(item.attachment)}`} style={{ width: 240, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 11, borderRadius: 11, backgroundColor: mine ? 'rgba(255,255,255,0.14)' : c.background, borderWidth: 1, borderColor: mine ? 'rgba(255,255,255,0.2)' : c.border, marginBottom: item.text ? 8 : 0 }}>
-              <View style={{ width: 42, height: 48, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: mine ? 'rgba(255,255,255,0.16)' : c.surface }}>
-                <Ionicons name="document-text" size={25} color={mine ? c.onPrimary : c.primary} />
+            <View style={{ width: 250, flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 10, paddingHorizontal: 10, borderRadius: 11, backgroundColor: mine ? 'rgba(255,255,255,0.14)' : c.background, borderWidth: 1, borderColor: mine ? 'rgba(255,255,255,0.2)' : c.border, marginBottom: item.text ? 8 : 0 }}>
+              <View style={{ width: 38, height: 44, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: mine ? 'rgba(255,255,255,0.16)' : c.surface }}><Ionicons name="document-text" size={23} color={mine ? c.onPrimary : c.primary} /></View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={2} style={{ color: mine ? c.onPrimary : c.text, fontWeight: '700', fontSize: 12 }}>{getAttachmentDisplayName(item.attachment)}</Text>
+                <Text style={{ color: mine ? c.onPrimary : c.muted, fontSize: 10, marginTop: 3 }}>{item.attachment.mimeType || 'Fichier'}</Text>
+                <View style={{ flexDirection: 'row', gap: 12, marginTop: 6 }}>
+                  <Pressable onPress={() => openDocumentPreview(item)}><Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '800' }}>Aperçu</Text></Pressable>
+                  <Pressable onPress={() => downloadAndSaveMessageMedia(item)}><Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '800' }}>Télécharger</Text></Pressable>
+                </View>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text numberOfLines={2} style={{ color: mine ? c.onPrimary : c.text, fontWeight: '700', fontSize: 13 }}>{getAttachmentDisplayName(item.attachment)}</Text>
-                <Text style={{ color: mine ? c.onPrimary : c.muted, fontSize: 11, marginTop: 4 }}>{item.attachment.mimeType || 'Fichier'}{item.attachment.size ? ` · ${(item.attachment.size / 1024 / 1024).toFixed(2)} Mo` : ''}</Text>
-                <Text style={{ color: mine ? c.onPrimary : c.primary, fontSize: 11, fontWeight: '700', marginTop: 5 }}>Appuyer pour télécharger ou ouvrir</Text>
-              </View>
-              <Ionicons name="download-outline" size={19} color={mine ? c.onPrimary : c.primary} />
-            </Pressable>
+            </View>
           )) : null}          {item.text ? <Text style={{ color: mine ? c.onPrimary : c.text, fontSize: 16, lineHeight: 22 }}>{item.text}</Text> : null}
           {item.text ? <MessageTranslation messageId={item._id} mine={mine} colors={c} /> : null}
           {Object.keys(reactionCounts).length ? (
@@ -1192,6 +1228,25 @@ export default function ConversationScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+      <Modal visible={Boolean(documentPreview)} animationType="slide" onRequestClose={() => setDocumentPreview(null)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+          <View style={{ minHeight: 54, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: c.border }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: c.text, fontWeight: '800', fontSize: 15 }}>{documentPreview?.name || 'Aperçu'}</Text>
+            <Pressable onPress={() => setDocumentPreview(null)} accessibilityRole="button" accessibilityLabel="Fermer l'aperçu"><Ionicons name="close" size={26} color={c.text} /></Pressable>
+          </View>
+          {documentPreviewLoading ? <ActivityIndicator style={{ marginTop: 30 }} color={c.primary} /> : documentPreview?.unsupported ? <View style={{ padding: 20 }}><Text style={{ color: c.text, fontSize: 15, lineHeight: 22 }}>L'aperçu intégré de ce format (PDF ou document Office) nécessite un lecteur natif supplémentaire. Le téléchargement reste disponible.</Text></View> : <FlatList data={[documentPreview?.content || '']} keyExtractor={(_, index) => String(index)} renderItem={({ item: content }) => <Text selectable style={{ color: c.text, padding: 16, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 13, lineHeight: 19 }}>{content}</Text>} />}
+        </SafeAreaView>
+      </Modal>
+
+      <Modal visible={Boolean(imagePreviewUri)} transparent animationType="fade" onRequestClose={() => setImagePreviewUri(null)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.97)', justifyContent: 'center', alignItems: 'center' }}>
+          <Pressable onPress={() => setImagePreviewUri(null)} accessibilityRole="button" accessibilityLabel="Fermer la photo" style={{ position: 'absolute', top: Math.max(insets.top, 18), right: 20, zIndex: 2, padding: 10 }}>
+            <Ionicons name="close" size={32} color="#fff" />
+          </Pressable>
+          {imagePreviewUri ? <Image source={{ uri: imagePreviewUri }} style={{ width: screenWidth, height: screenHeight * 0.86 }} resizeMode="contain" /> : null}
+        </View>
+      </Modal>
+
       <Modal
         visible={Boolean(selectedMessage)}
         transparent
