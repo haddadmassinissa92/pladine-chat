@@ -543,16 +543,25 @@ export default function MessageBubble({
               </div>
             )}
             {msg.image && (
-              <Image
-                src={msg.image}
-                alt="Image envoyée"
-                width={220}
-                height={220}
-                onClick={handleImageClick}
-                className="rounded-lg mb-1 max-w-full h-auto cursor-zoom-in"
-              />
-              <button type="button" onClick={handleAttachmentDownload} className="mb-2 block text-xs font-semibold text-accent-600 hover:underline">Télécharger l’image</button>
-            )}
+              <>
+                <Image
+                  src={msg.image}
+                  alt="Image envoyée"
+                  width={220}
+                  height={220}
+                  onClick={handleImageClick}
+                  className="rounded-lg mb-1 max-w-full h-auto cursor-zoom-in"
+                />
+
+                <button
+                  type="button"
+                  onClick={handleAttachmentDownload}
+                  className="mb-2 block text-xs font-semibold text-accent-600 hover:underline"
+                >
+                  Télécharger l’image
+                </button>
+              </>
+            )}  
 
             {msg.attachment?.url && msg.attachment.kind === "video" && (
               <div className="mb-2">
