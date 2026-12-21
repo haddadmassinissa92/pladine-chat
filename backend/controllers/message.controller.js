@@ -749,12 +749,8 @@ exports.downloadAttachment = async (req, res) => {
     }
     if (!authorized) return res.status(403).json({ message: "Tu n'es pas autorisé à télécharger cette pièce jointe." });
 
-    // Le lecteur vidéo demande souvent des fragments HTTP Range. On les relaie
-    // vers Cloudinary au lieu de forcer systématiquement un téléchargement complet.
-    const requestHeaders = {};
-    if (req.headers.range) requestHeaders.Range = req.headers.range;
-    const upstream = await fetch(message.attachment.url, { headers: requestHeaders });
-    if (!upstream.ok && upstream.status !== 206) throw new Error(`Cloudinary download failed (${upstream.status})`);
+    const upstream = await fetch(message.attachment.url);
+    if (!upstream.ok) throw new Error(`Cloudinary download failed (${upstream.status})`);
     const bytes = Buffer.from(await upstream.arrayBuffer());
     const filename = String(message.attachment.name || "piece-jointe")
       .replace(/[\r\n\u0000-\u001f\u007f]/g, "_").replace(/[\\/]/g, "_").slice(0, 180);
@@ -762,18 +758,45 @@ exports.downloadAttachment = async (req, res) => {
     const fallbackName = filename.replace(/[^\x20-\x7E]|["\\;]/g, "_");
     res.setHeader("Content-Type", message.attachment.mimeType || "application/octet-stream");
     res.setHeader("Content-Length", bytes.length);
-    res.setHeader("Content-Disposition", `${req.query.inline === "true" ? "inline" : "attachment"}; filename="${fallbackName}"; filename*=UTF-8''${encoded}`);
+    res.setHeader("Content-Disposition", `attachment; filename="${fallbackName}"; filename*=UTF-8''${encoded}`);
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Accept-Ranges", "bytes");
     res.setHeader("Cache-Control", "private, no-store");
-    const contentRange = upstream.headers.get("content-range");
-    if (contentRange) res.setHeader("Content-Range", contentRange);
-    const totalLength = upstream.headers.get("content-length");
-    if (totalLength && !req.headers.range) res.setHeader("Content-Length", totalLength);
-    return res.status(upstream.status === 206 ? 206 : 200).send(bytes);
+    return res.status(200).send(bytes);
   } catch (error) {
     logger.error({ err: error }, "Erreur lors du téléchargement d'une pièce jointe");
     return res.status(502).json({ message: "Impossible de télécharger ce fichier pour le moment." });
+  }
+};
+
+// Téléchargement protégé d'une photo envoyée dans le champ historique msg.image.
+exports.downloadMessageImage = async (req, res) => {
+  try {
+    const message = await Message.findById(req.params.id).select("sender receiver group image pendingApproval");
+    if (!message?.image) return res.status(404).json({ message: "Photo introuvable." });
+
+    const userId = req.user._id.toString();
+    let authorized = message.sender.toString() === userId || (message.receiver && message.receiver.toString() === userId);
+    if (message.group) {
+      const group = await Group.findById(message.group).select("members");
+      authorized = authorized || Boolean(group?.members.some((member) => member.toString() === userId));
+      if (message.pendingApproval && message.sender.toString() !== userId) authorized = false;
+    }
+    if (!authorized) return res.status(403).json({ message: "Tu n'es pas autorisé à télécharger cette photo." });
+
+    const upstream = await fetch(message.image);
+    if (!upstream.ok) throw new Error(`Cloudinary image download failed (${upstream.status})`);
+    const bytes = Buffer.from(await upstream.arrayBuffer());
+    const contentType = upstream.headers.get("content-type") || "image/jpeg";
+    const extension = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : contentType.includes("gif") ? "gif" : "jpg";
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("Content-Length", bytes.length);
+    res.setHeader("Content-Disposition", `attachment; filename="pladichat-photo-${message._id}.${extension}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.status(200).send(bytes);
+  } catch (error) {
+    logger.error({ err: error }, "Erreur lors du téléchargement d'une photo de message");
+    return res.status(502).json({ message: "Impossible de télécharger cette photo pour le moment." });
   }
 };
 
