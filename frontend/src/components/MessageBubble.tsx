@@ -111,6 +111,9 @@ export default function MessageBubble({
   const [isEditing, setIsEditing] = useState(false);
   const [editText, setEditText] = useState(msg.text);
   const [showImagePreview, setShowImagePreview] = useState(false);
+  const [attachmentPreview, setAttachmentPreview] = useState<{ name: string; mime: string; url: string; text?: string; office?: boolean } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState("");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [showFullEmojiPicker, setShowFullEmojiPicker] = useState(false);
@@ -143,6 +146,7 @@ export default function MessageBubble({
   // Vitesse de lecture du message vocal : cycle 1x → 1.5x → 2x → 1x,
   // comme sur WhatsApp
   const audioRef = useRef<HTMLAudioElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [playbackRate, setPlaybackRate] = useState(1);
   const cyclePlaybackRate = () => {
     const next = playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
@@ -432,13 +436,42 @@ export default function MessageBubble({
     setShowImagePreview(true);
   };
 
+  const handleAttachmentPreview = async () => {
+    const attachment = msg.attachment;
+    if (!attachment?.url) return;
+    const mime = String(attachment.mimeType || "application/octet-stream").split(";")[0].toLowerCase();
+    const name = attachment.name || "Pièce jointe";
+    const extension = name.split(".").pop()?.toLowerCase() || "";
+    const isText = mime.startsWith("text/") || ["json", "xml", "md", "log", "csv"].includes(extension);
+    const isOffice = /\.(docx?|xlsx?|pptx?)$/i.test(name);
+    setPreviewError("");
+    setPreviewLoading(true);
+    setAttachmentPreview({ name, mime, url: "", office: isOffice });
+    try {
+      if (isText) {
+        const response = await axiosInstance.get(`/messages/download/${msg._id}`, { responseType: "blob" });
+        const text = await response.data.text();
+        setAttachmentPreview({ name, mime, url: "", text });
+      } else {
+        const response = await axiosInstance.get(`/messages/download/${msg._id}`, { responseType: "blob" });
+        const blobUrl = URL.createObjectURL(response.data);
+        setAttachmentPreview({ name, mime, url: blobUrl, office: isOffice });
+      }
+    } catch (error) {
+      console.error("Erreur d'aperçu de la pièce jointe:", error);
+      setPreviewError("Impossible de charger l'aperçu. Tu peux toujours télécharger le fichier.");
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
   const handleAttachmentDownload = async () => {
     try {
       const response = await axiosInstance.get(`/messages/download/${msg._id}`, { responseType: "blob" });
       const blobUrl = URL.createObjectURL(response.data);
       const link = document.createElement("a");
       link.href = blobUrl;
-      link.download = msg.attachment?.name || (msg.image ? `photo-${msg._id}.jpg` : msg.audio ? `audio-${msg._id}.m4a` : "piece-jointe");
+      link.download = msg.attachment?.name || "piece-jointe";
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -543,40 +576,29 @@ export default function MessageBubble({
               </div>
             )}
             {msg.image && (
-              <>
-                <Image
-                  src={msg.image}
-                  alt="Image envoyée"
-                  width={220}
-                  height={220}
-                  onClick={handleImageClick}
-                  className="rounded-lg mb-1 max-w-full h-auto cursor-zoom-in"
-                />
-
-                <button
-                  type="button"
-                  onClick={handleAttachmentDownload}
-                  className={`mb-2 block text-xs font-semibold hover:underline ${
-                    isMine ? "text-white" : "text-accent-600"
-                  }`}
-                >
-                  Télécharger l’image
-                </button>
-              </>
-            )}  
+              <Image
+                src={msg.image}
+                alt="Image envoyée"
+                width={220}
+                height={220}
+                onClick={handleImageClick}
+                className="rounded-lg mb-1 max-w-full h-auto cursor-zoom-in"
+              />
+            )}
 
             {msg.attachment?.url && msg.attachment.kind === "video" && (
               <div className="mb-2">
-                <video controls preload="metadata" src={msg.attachment.url} className="max-w-full max-h-80 rounded-lg mb-1" />
-                <button type="button" onClick={handleAttachmentDownload} className="text-xs font-semibold text-accent-600 hover:underline">Télécharger la vidéo ({msg.attachment.name})</button>
+                <video ref={videoRef} controls playsInline preload="auto" src={`/api/messages/download/${msg._id}?inline=true`} className="max-w-full max-h-80 rounded-lg mb-1" onError={(event) => console.error("Échec de lecture vidéo PladiChat:", event.currentTarget.error, msg.attachment?.url)} />
+                <div className="flex items-center gap-3"><button type="button" onClick={() => { const video = videoRef.current; if (!video) return; if (video.requestFullscreen) void video.requestFullscreen(); else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); }} className="text-xs font-semibold text-accent-600 hover:underline">Plein écran</button><button type="button" onClick={handleAttachmentDownload} className="text-xs font-semibold text-accent-600 hover:underline">Télécharger la vidéo ({msg.attachment.name})</button></div>
               </div>
             )}
             {msg.attachment?.url && msg.attachment.kind !== "video" && msg.attachment.kind !== "image" && msg.attachment.kind !== "audio" && (
-              <button type="button" onClick={handleAttachmentDownload} className="mb-2 flex max-w-full items-center gap-3 rounded-xl border border-zinc-300 dark:border-zinc-600 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800">
+              <div className="mb-2 flex max-w-full items-center gap-3 rounded-xl border border-zinc-300 dark:border-zinc-600 px-3 py-2">
                 <span className="text-xl">📎</span>
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{msg.attachment.name || "Pièce jointe"}</span><span className="block text-xs opacity-60">{msg.attachment.mimeType || "Fichier"} · {((msg.attachment.size || 0) / 1024 / 1024).toFixed(2)} Mo</span></span>
-                <span className="shrink-0 text-xs font-semibold">Télécharger</span>
-              </button>
+                <button type="button" onClick={handleAttachmentPreview} className="shrink-0 text-xs font-semibold text-accent-600 hover:underline">Aperçu</button>
+                <button type="button" onClick={handleAttachmentDownload} className="shrink-0 text-xs font-semibold hover:underline">Télécharger</button>
+              </div>
             )}
             {msg.audio && (
               <div className="flex items-center gap-1.5 mb-1">
@@ -1162,6 +1184,19 @@ export default function MessageBubble({
               {forwardedToId ? "Terminé" : "Annuler"}
             </button>
           </div>
+        </div>
+      )}
+
+      {attachmentPreview && (
+        <div className="fixed inset-0 z-[60] flex flex-col bg-black/95 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={`Aperçu de ${attachmentPreview.name}`}>
+          <div className="mb-3 flex items-center justify-between gap-3 text-white">
+            <span className="truncate text-sm font-semibold">{attachmentPreview.name}</span>
+            <button type="button" onClick={() => { if (attachmentPreview.url) URL.revokeObjectURL(attachmentPreview.url); setAttachmentPreview(null); setPreviewError(""); }} aria-label="Fermer l'aperçu"><X size={26} /></button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto rounded-lg bg-white text-black">
+            {previewLoading ? <div className="p-6 text-center">Chargement de l'aperçu…</div> : previewError ? <div className="p-6 text-center">{previewError}</div> : attachmentPreview.text !== undefined ? <pre className="whitespace-pre-wrap break-words p-4 text-sm">{attachmentPreview.text}</pre> : attachmentPreview.mime === "application/pdf" ? <iframe title={attachmentPreview.name} src={attachmentPreview.url} className="h-full min-h-[70vh] w-full" /> : attachmentPreview.office ? <iframe title={attachmentPreview.name} src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(msg.attachment?.url || "")}`} className="h-full min-h-[70vh] w-full" /> : <div className="p-6 text-center">L'aperçu intégré n'est pas disponible pour ce format. Télécharge le fichier pour l'ouvrir.</div>}
+          </div>
+          <div className="pt-3 text-right"><button type="button" onClick={handleAttachmentDownload} className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black">Télécharger</button></div>
         </div>
       )}
 
