@@ -738,71 +738,35 @@ exports.sendMessage = async (req, res) => {
 // Téléchargement protégé d'une pièce jointe avec conservation du nom et de l'extension d'origine.
 exports.downloadAttachment = async (req, res) => {
   try {
-    // Les anciennes photos sont stockées dans `image`; les pièces jointes
-    // récentes (documents/vidéos) utilisent `attachment.url`.
-    const message = await Message.findById(req.params.id)
-      .select("sender receiver group attachment image pendingApproval");
+    // Les photos historiques sont dans `image`; les pièces jointes actuelles
+    // restent dans `attachment.url`. La logique existante est conservée.
+    const message = await Message.findById(req.params.id).select("sender receiver group attachment image pendingApproval");
+    const mediaUrl = message?.attachment?.url || message?.image;
+    if (!message || !mediaUrl) return res.status(404).json({ message: "Pièce jointe introuvable." });
 
-    if (!message) {
-      return res.status(404).json({ message: "Message introuvable." });
-    }
-
-    const isLegacyImage = typeof message.image === "string" && message.image.length > 0;
-    const mediaUrl = message.attachment?.url || (isLegacyImage ? message.image : "");
-    if (!mediaUrl) {
-      return res.status(404).json({ message: "Pièce jointe introuvable." });
-    }
-
-    const userId = req.user?._id?.toString();
-    if (!userId) {
-      return res.status(401).json({ message: "Authentification requise." });
-    }
-
-    const senderId = message.sender?.toString();
-    let authorized = senderId === userId || message.receiver?.toString() === userId;
+    const userId = req.user._id.toString();
+    let authorized = message.sender.toString() === userId || (message.receiver && message.receiver.toString() === userId);
     if (message.group) {
       const group = await Group.findById(message.group).select("members");
-      authorized = authorized || Boolean(
-        group?.members?.some((member) => member.toString() === userId)
-      );
-      if (message.pendingApproval && senderId !== userId) authorized = false;
+      authorized = authorized || Boolean(group?.members.some((member) => member.toString() === userId));
+      if (message.pendingApproval && message.sender.toString() !== userId) authorized = false;
     }
-    if (!authorized) {
-      return res.status(403).json({ message: "Tu n'es pas autorisé à télécharger cette pièce jointe." });
-    }
+    if (!authorized) return res.status(403).json({ message: "Tu n'es pas autorisé à télécharger cette pièce jointe." });
 
     const upstream = await fetch(mediaUrl);
-    if (!upstream.ok) {
-      throw new Error(`Media download failed (${upstream.status})`);
-    }
-
+    if (!upstream.ok) throw new Error(`Cloudinary download failed (${upstream.status})`);
     const bytes = Buffer.from(await upstream.arrayBuffer());
-    const upstreamType = upstream.headers.get("content-type");
-    const contentType = isLegacyImage
-      ? (upstreamType || "image/jpeg")
-      : (message.attachment?.mimeType || upstreamType || "application/octet-stream");
-
-    let filename;
-    if (isLegacyImage && !message.attachment?.url) {
-      const extension = contentType.includes("png") ? ".png"
-        : contentType.includes("webp") ? ".webp"
-        : contentType.includes("gif") ? ".gif"
-        : contentType.includes("avif") ? ".avif"
-        : ".jpg";
-      filename = `photo-${message._id}${extension}`;
-    } else {
-      filename = String(message.attachment?.name || "piece-jointe");
+    const isImageField = !message.attachment?.url && Boolean(message.image);
+    const contentType = message.attachment?.mimeType || upstream.headers.get("content-type") || (isImageField ? "image/jpeg" : "application/octet-stream");
+    let filename = message.attachment?.name || `photo-${message._id}`;
+    if (isImageField && !/\.[a-z0-9]{2,5}$/i.test(filename)) {
+      const ext = contentType.includes("png") ? ".png" : contentType.includes("webp") ? ".webp" : contentType.includes("gif") ? ".gif" : contentType.includes("avif") ? ".avif" : ".jpg";
+      filename += ext;
     }
-
-    filename = filename
-      .replace(/[\r\n\u0000-\u001f\u007f]/g, "_")
-      .replace(/[\\/]/g, "_")
-      .slice(0, 180);
-    const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, (char) =>
-      `%${char.charCodeAt(0).toString(16).toUpperCase()}`
-    );
+    filename = String(filename)
+      .replace(/[\r\n\u0000-\u001f\u007f]/g, "_").replace(/[\\/]/g, "_").slice(0, 180);
+    const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
     const fallbackName = filename.replace(/[^\x20-\x7E]|["\\;]/g, "_");
-
     res.setHeader("Content-Type", contentType);
     res.setHeader("Content-Length", bytes.length);
     res.setHeader("Content-Disposition", `attachment; filename="${fallbackName}"; filename*=UTF-8''${encoded}`);
