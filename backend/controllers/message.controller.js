@@ -738,10 +738,8 @@ exports.sendMessage = async (req, res) => {
 // Téléchargement protégé d'une pièce jointe avec conservation du nom et de l'extension d'origine.
 exports.downloadAttachment = async (req, res) => {
   try {
-    const message = await Message.findById(req.params.id).select("sender receiver group attachment image pendingApproval");
-    const mediaUrl = message?.attachment?.url || message?.image;
-    if (!mediaUrl) return res.status(404).json({ message: "Pièce jointe introuvable." });
-
+    const message = await Message.findById(req.params.id).select("sender receiver group attachment pendingApproval");
+    if (!message?.attachment?.url) return res.status(404).json({ message: "Pièce jointe introuvable." });
     const userId = req.user._id.toString();
     let authorized = message.sender.toString() === userId || (message.receiver && message.receiver.toString() === userId);
     if (message.group) {
@@ -751,20 +749,14 @@ exports.downloadAttachment = async (req, res) => {
     }
     if (!authorized) return res.status(403).json({ message: "Tu n'es pas autorisé à télécharger cette pièce jointe." });
 
-    const upstream = await fetch(mediaUrl);
+    const upstream = await fetch(message.attachment.url);
     if (!upstream.ok) throw new Error(`Cloudinary download failed (${upstream.status})`);
     const bytes = Buffer.from(await upstream.arrayBuffer());
-
-    const isImage = !message.attachment?.url && Boolean(message.image);
-    const contentType = isImage ? (upstream.headers.get("content-type") || "image/jpeg") : (message.attachment.mimeType || "application/octet-stream");
-    const imageExtension = contentType.includes("png") ? ".png" : contentType.includes("webp") ? ".webp" : contentType.includes("gif") ? ".gif" : ".jpg";
-    let filename = isImage
-      ? `photo-${message._id}${imageExtension}`
-      : String(message.attachment.name || "piece-jointe");
-    filename = filename.replace(/[\r\n\u0000-\u001f\u007f]/g, "_").replace(/[\\/]/g, "_").slice(0, 180);
+    const filename = String(message.attachment.name || "piece-jointe")
+      .replace(/[\r\n\u0000-\u001f\u007f]/g, "_").replace(/[\\/]/g, "_").slice(0, 180);
     const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
     const fallbackName = filename.replace(/[^\x20-\x7E]|["\\;]/g, "_");
-    res.setHeader("Content-Type", contentType);
+    res.setHeader("Content-Type", message.attachment.mimeType || "application/octet-stream");
     res.setHeader("Content-Length", bytes.length);
     res.setHeader("Content-Disposition", `attachment; filename="${fallbackName}"; filename*=UTF-8''${encoded}`);
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -773,6 +765,38 @@ exports.downloadAttachment = async (req, res) => {
   } catch (error) {
     logger.error({ err: error }, "Erreur lors du téléchargement d'une pièce jointe");
     return res.status(502).json({ message: "Impossible de télécharger ce fichier pour le moment." });
+  }
+};
+
+// Téléchargement protégé d'une photo envoyée dans le champ historique msg.image.
+exports.downloadMessageImage = async (req, res) => {
+  try {
+    const message = await Message.findById(req.params.id).select("sender receiver group image pendingApproval");
+    if (!message?.image) return res.status(404).json({ message: "Photo introuvable." });
+
+    const userId = req.user._id.toString();
+    let authorized = message.sender.toString() === userId || (message.receiver && message.receiver.toString() === userId);
+    if (message.group) {
+      const group = await Group.findById(message.group).select("members");
+      authorized = authorized || Boolean(group?.members.some((member) => member.toString() === userId));
+      if (message.pendingApproval && message.sender.toString() !== userId) authorized = false;
+    }
+    if (!authorized) return res.status(403).json({ message: "Tu n'es pas autorisé à télécharger cette photo." });
+
+    const upstream = await fetch(message.image);
+    if (!upstream.ok) throw new Error(`Cloudinary image download failed (${upstream.status})`);
+    const bytes = Buffer.from(await upstream.arrayBuffer());
+    const contentType = upstream.headers.get("content-type") || "image/jpeg";
+    const extension = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : contentType.includes("gif") ? "gif" : "jpg";
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("Content-Length", bytes.length);
+    res.setHeader("Content-Disposition", `attachment; filename="pladichat-photo-${message._id}.${extension}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.status(200).send(bytes);
+  } catch (error) {
+    logger.error({ err: error }, "Erreur lors du téléchargement d'une photo de message");
+    return res.status(502).json({ message: "Impossible de télécharger cette photo pour le moment." });
   }
 };
 
