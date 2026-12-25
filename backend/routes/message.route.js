@@ -34,8 +34,7 @@ const {
     getScheduledMessages,
     cancelScheduledMessage,
     getLinkPreview,
-    downloadAttachment,
-    downloadMessageImage
+    downloadAttachment
 } = require('../controllers/message.controller');
 
 // Limiteur anti-spam sur l'envoi de messages : 30 messages maximum par minute
@@ -150,7 +149,6 @@ const scheduleValidation = [
 // le cycle de vie complet, l'interactivité et l'état des messages échangés
 router.get('/link-preview', protect, linkPreviewLimiter, getLinkPreview);
 router.get('/download/:id', protect, messageIdValidation, validate, downloadAttachment);
-router.get('/download-image/:id', protect, messageIdValidation, validate, downloadMessageImage);
 router.get('/:id', protect, conversationValidation, validate, getMessages);
 router.get('/around-date/:id', protect, conversationValidation, validate, getMessagesAroundDate);
 router.get('/search/:id', protect, conversationValidation, validate, searchMessages);//
